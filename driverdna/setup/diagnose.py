@@ -199,6 +199,7 @@ class Diagnosis:
     corners: list  # resumo por curva
     warnings: list
     nomes: dict = field(default_factory=dict)  # número da curva -> nome
+    fugas: list = field(default_factory=list)  # vezes em que a traseira se foi (despistes)
 
     def onde(self, cs) -> str:
         """'na 1.ª chicane e na Roggia' em texto simples, ou os números se a pista não tiver nomes."""
@@ -222,6 +223,51 @@ def centros(laps) -> list[float]:
         kap = _smooth(np.abs(d["yaw_rate"]) / np.maximum(d["speed"], 5), 9)
         pos.append([float(d["dist"][i + int(np.argmax(kap[i:j + 1]))]) for i, j in _corner_segments(d)])
     return _cluster_apexes(pos)
+
+
+DESPISTE_BETA = 10.0  # graus de deriva: a traseira foi-se mesmo, não é uma correção pequena
+
+
+def despistes(laps) -> list[dict]:
+    """Vezes em que a traseira se foi, em TODAS as voltas: as que acabam em pião são inválidas e o resto da análise não as vê."""
+    out = []
+    for l in laps:
+        d = l.data
+        if "vlat" not in d or "vlong" not in d:
+            continue
+        beta = np.abs(np.degrees(np.arctan2(d["vlat"], np.maximum(np.abs(d["vlong"]), 1))))
+        q = np.flatnonzero((beta > DESPISTE_BETA) & (d["speed"] > 12))
+        if not len(q):
+            continue
+        for p in np.split(q, np.flatnonzero(np.diff(d["t"][q]) > 5.0) + 1):
+            # o pé no pedal antes de começar a fugir diz a fase; depois o piloto já está a tentar salvar
+            i = p[0]
+            a = max(0, int(np.searchsorted(d["t"], d["t"][i] - 0.5)))
+            kmh = float(d["speed"][i]) * 3.6
+            fase = "entrada" if d["brake"][a] > 0.05 else "saida" if d["throttle"][a] > 0.3 else "meio"
+            out.append({"m": float(d["dist"][i]), "kmh": kmh, "fase": fase, "cls": "lenta" if kmh < 120 else "rapida" if kmh > 170 else "media",
+                        "beta": float(beta[p].max())})
+    return out
+
+
+def junta_despistes(diag: Diagnosis, fugas: list[dict], n_voltas: int) -> None:
+    """Com 2 ou mais, a traseira solta manda: entra no diagnóstico e tapa o 'sai de frente' das mesmas curvas."""
+    if len(fugas) < 2 or diag is None:
+        return
+    zonas: dict = {}
+    for f in fugas:
+        zonas.setdefault((f["fase"], f["cls"]), []).append(f)
+    cls = {c for _, c in zonas}
+    diag.symptoms = [s for s in diag.symptoms if s.cls not in cls]
+    novos = []
+    for (ph, cl), fs in zonas.items():
+        perto = {min(diag.corners, key=lambda c: abs(c["apex_m"] - f["m"]))["n"] for f in fs} if diag.corners else set()
+        novos.append(Symptom(key=f"OS_{ph}_{cl}", kind="OS", phase=ph, cls=cl, severity=min(15.0, float(np.median([f["beta"] for f in fs]))),
+                             consistency=min(1.0, len(fs) / max(1, n_voltas)), n=len(fs), corners=sorted(perto), driver_share=0.0))
+        diag.balance[(ph, cl)] = -1.0
+    diag.symptoms = sorted(novos, key=lambda s: -s.severity * s.consistency) + diag.symptoms
+    diag.fugas = fugas
+    diag.warnings.append(f"A traseira fugiu {len(fugas)} vezes em {n_voltas} voltas. Primeiro prende-se a traseira; a velocidade vem depois.")
 
 
 def _corner_segments(d: dict, ay_thr: float = 4.0, min_s: float = 0.6):

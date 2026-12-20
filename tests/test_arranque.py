@@ -36,7 +36,7 @@ def test_asa_alta_em_pista_de_pouco_apoio(tmp_path):
     ids = [m["id"] for m in pl["mudancas"]]
     assert "asa" in ids
     asa = next(m for m in pl["mudancas"] if m["id"] == "asa")
-    assert asa["de"] == "9.5°" and "5.5" in asa["para"]  # salto ainda não conhecido: diz quanto, sem inventar o valor
+    assert asa["de"] == "9.5°" and "7.5" in asa["para"]  # salto ainda não conhecido: diz quanto, sem inventar o valor
     assert any(i.startswith("camber") for i in ids)  # interior 16 °C mais quente
 
 

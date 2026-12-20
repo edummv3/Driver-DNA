@@ -19,6 +19,8 @@ import math
 from pathlib import Path
 
 REF_FILE = Path(__file__).resolve().parent / "referencias.json"
+ASA_PASSO = 2.0  # graus de asa de cada vez: 4 de uma vez soltou a traseira em pista (Monza, 20/12/2026)
+ASA_PERTO_MAX = 1.5  # só se sugere tirar asa a esta distância do máximo
 S_POR_GRAU = (0.02, 0.035)  # segundos por volta por °C de pista a mais (estimativa, GT3 em pista seca)
 
 
@@ -72,11 +74,9 @@ def _asa(params, table, ref, out):
     baixo = (ref or {}).get("apoio") == "baixo" or (vref is not None and vref >= 265)
     if not baixo:
         return
-    span = md["wing"] - mdr["wing"]
-    frac = (wing.value.num - mdr["wing"]) / span if span else 0
-    if frac <= 0.5:
-        return
-    goal = max(mdr["wing"], wing.value.num - 4.0)
+    if wing.value.num < md["wing"] - ASA_PERTO_MAX:
+        return  # já não está no máximo: a partir daqui decide o que se mede em pista
+    goal = max(mdr["wing"], wing.value.num - ASA_PASSO)
     info = table.info(wing)
     n = -int(round((wing.value.num - goal) / info.step)) if info.step else None
     tgt, note = _move(table, wing, n)
@@ -85,7 +85,7 @@ def _asa(params, table, ref, out):
         "para": tgt.raw if tgt is not None else f"cerca de {goal:g}°", "cliques": n, "nota": note,
         "porque": (f"Esta pista pede pouco apoio: os mais rápidos chegam a {vref:.0f} km/h na reta" if vref else "Esta pista pede pouco apoio")
                   + f" e a tua asa está em {wing.value.raw}, perto do máximo. Asa a mais tira velocidade em todas as retas.",
-        "depois": "Se a traseira ficar solta nas curvas rápidas, sobe a frente 1,5 mm por cada grau a menos de asa.",
+        "depois": "Menos asa solta a traseira nas curvas médias e rápidas. Se a sentires fugir, sobe a asa 1 grau.",
         "fonte": (ref or {}).get("fonte", "") + "; " + t.get("downforce_src", ""),
     })
 
@@ -149,6 +149,30 @@ def _cambagem(params, table, out):
         })
 
 
+def pneus_novos(params: dict, table) -> bool:
+    """As temperaturas são do último stint: só servem para um conselho enquanto não se mexer na cambagem ou na pressão.
+
+    Sem isto, depois de aplicar a mudança a app voltava a pedi-la com as mesmas temperaturas.
+    """
+    raw = lambda pre: {k: p.value.raw for k, p in sorted(params.items()) if k.startswith(pre) and p.value}
+    temps, mexe = raw("temps_"), {**raw("camber_"), **raw("pressure_")}
+    if not temps:
+        return False
+    f = table.path.parent / "pneus_medidos.json"
+    try:
+        visto = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        visto = {}
+    if visto.get("temps") == temps:
+        return visto.get("mexe") == mexe
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"temps": temps, "mexe": mexe}, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+    return True
+
+
 def plano(car: str, track: str, cond: dict, params: dict, table, refs: list[dict] | None = None) -> dict:
     """{'ref', 'tempo', 'condicoes', 'mudancas' (no máximo 3, pela ordem de ganho), 'avisos'}."""
     from .engine import conditions_advice
@@ -160,8 +184,9 @@ def plano(car: str, track: str, cond: dict, params: dict, table, refs: list[dict
     mud: list[dict] = []
     if not cond.get("wet"):
         _asa(params, table, ref, mud)
-        _pressoes(params, table, ref, mud)
-        _cambagem(params, table, mud)
+        if pneus_novos(params, table):
+            _pressoes(params, table, ref, mud)
+            _cambagem(params, table, mud)
     avisos = [c for c in conditions_advice(cond, params, table) if c["kind"] in ("aviso", "sugestao")] if cond else []
     tempo = tempo_esperado(ref, cond) if ref else None
     return {"ref": ref, "tempo": tempo, "condicoes": cond, "mudancas": mud[:3], "avisos": avisos}

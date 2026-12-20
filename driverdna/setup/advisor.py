@@ -588,9 +588,15 @@ def advise(diag: Diagnosis, params: dict[str, Param], table: SetupTable, history
             head, _, tail = pid.rpartition("_")
             tested.add(head if head and tail in ("lf", "rf", "lr", "rr", "f", "r") else pid)
     sugg = sem_choque(rank_remedies(diag, params, table, tested), arranque or [])
+    if diag.fugas:  # nada que solte a traseira, em fase nenhuma, enquanto ela foge
+        sugg = [s for s in sugg if min(s.remedy.eff.values()) >= 0]
+        if float(np.median([f["kmh"] for f in diag.fugas])) > 130:  # a esta velocidade é sobretudo falta de apoio atrás
+            for s in sugg:
+                s.score *= 2.0 if s.remedy.profile == "aero" else 1.0
+            sugg.sort(key=lambda s: -s.score)
     n, lado = insistencia(history, table)
     parado = None
-    if n >= MAX_INSISTE and sugg and np.sign(sum(sugg[0].remedy.eff.values())) == lado:
+    if not diag.fugas and n >= MAX_INSISTE and sugg and np.sign(sum(sugg[0].remedy.eff.values())) == lado:
         # Mais do mesmo só arrisca o outro extremo: pára e diz porquê.
         parado, sugg = {"n": n, "lado": lado}, []
     juntas = combine(diag, sugg)

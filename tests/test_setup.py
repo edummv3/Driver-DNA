@@ -188,6 +188,49 @@ class Incongruencias(unittest.TestCase):
         self.assertIn("camber_f_more", {s.remedy.key for s in sem_choque(todas, [{"id": "camber_r"}])})
         self.assertEqual(len(sem_choque(todas, [])), len(todas))
 
+    def test_asa_nao_desce_outra_vez_nem_pede_a_mesma_cambagem(self):
+        from driverdna.setup.arranque import plano
+        from driverdna.setup.params import read_setup
+        REF = [{"carro": "corvette", "pista": "monza", "data": "2026-12-20", "apoio": "baixo", "vmax_kmh": 268}]
+
+        def setup(asa, camber):
+            roda = {"Camber": camber, "StartingPressure": "159 kPa", "LastHotPressure": "186 kPa"}
+            return read_setup({"TiresAero": {"LeftFront": {"LastTempsOMI": "89C, 99C, 105C"}, "RightFront": {"LastTempsIMO": "105C, 99C, 89C"}},
+                               "Chassis": {"LeftFront": roda, "RightFront": roda, "Rear": {"WingAngle": asa}}})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = SetupTable(Path(tmp), CAR)
+            ids = lambda asa, c: [m["id"] for m in plano(CAR, "Monza", {"track_c": 40}, setup(asa, c), t, REF)["mudancas"]]
+            self.assertEqual(ids("9.5°", "-4.0°"), ["asa", "camber_f"])
+            self.assertEqual(ids("5.5°", "-3.6°"), [])  # visto em pista: pedia 1,5 graus e ainda menos cambagem
+
+    def test_traseira_que_foge_manda_no_conselho(self):
+        import numpy as np
+        from types import SimpleNamespace as NS
+        from driverdna.setup.diagnose import despistes, junta_despistes
+        t = np.arange(0, 20, 1 / 60)
+        v = np.full_like(t, 40.0)
+        foge = np.where((t > 8) & (t < 9), 20.0, 0.0)
+        d = {"t": t, "dist": t * 40, "speed": v, "brake": t * 0, "throttle": t * 0 + 1, "vlong": v, "vlat": foge}
+        fs = despistes([NS(data=d), NS(data=d), NS(data=dict(d, vlat=t * 0))])
+        self.assertEqual([(f["fase"], f["cls"]) for f in fs], [("saida", "media")] * 2)
+        diag = NS(symptoms=[NS(cls="media", kind="US"), NS(cls="lenta", kind="US")], corners=[{"n": 3, "apex_m": 320.0}], balance={}, warnings=[], fugas=[])
+        junta_despistes(diag, fs, 3)
+        self.assertEqual([(s.kind, s.cls) for s in diag.symptoms], [("OS", "media"), ("US", "lenta")])
+        um = NS(symptoms=[], corners=[], balance={}, warnings=[], fugas=[])
+        junta_despistes(um, fs[:1], 3)  # um só pode ser erro de condução
+        self.assertEqual(um.symptoms, [])
+
+    def test_varios_cliques_de_uma_vez_nao_sao_um_passo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = SetupTable(Path(tmp), CAR)
+            s = lambda asa, c: read_setup({"Chassis": {"LeftFront": {"Camber": c}, "Rear": {"WingAngle": asa}}})
+            for asa, c in (("9.5°", "-4.0°"), ("9.5°", "-3.9°"), ("9.5°", "-3.7°"), ("5.5°", "-3.7°")):
+                t.observe(s(asa, c))
+            p = s("5.5°", "-3.7°")
+            self.assertIsNone(t.info(p["wing"]).step)  # 4 graus não é um clique
+            self.assertAlmostEqual(t.info(p["camber_lf"]).step, 0.1)
+
     def test_os_dois_relatorios_dao_o_mesmo_nome(self):
         from driverdna.pistas import nome
         self.assertEqual(nome("Autodromo Nazionale Monza", 5750.8, 2154), "Roggia")

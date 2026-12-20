@@ -56,6 +56,9 @@ class StepInfo:
 # Mudam sozinhos quando se mexe noutra coisa (molas, cambagem, asa...): nunca são, por si, prova de um clique.
 ARRASTADOS = ("ride_height", "bump_gap")
 
+# Maior salto que um só clique pode dar. Acima disto o piloto deu vários cliques antes do Apply.
+CLIQUE_MAX = {"wing": 1.0}
+
 MIRROR = {"rf": "lf", "rr": "lr"}
 
 
@@ -158,6 +161,18 @@ class SetupTable:
         dec = e.get("dec", p.value.decimals if p.value else 0)
         tol = 0.6 * 10 ** (-dec)
         deltas = [abs(b - a) for a, b in clicks if abs(b - a) > tol / 2]
+        # Vários cliques num só Apply parecem um salto grande: o passo tem de caber em todos os valores já vistos.
+        if deltas and p.base != "spring" and p.base not in ARRASTADOS:
+            q = 10 ** dec
+            ints = sorted({round(v * q) for v in vals})
+            g = math.gcd(*(b - a for a, b in zip(ints, ints[1:]))) if len(ints) > 1 else 0
+            dmin = min(deltas)
+            if dmin > CLIQUE_MAX.get(p.base, math.inf) + tol:
+                return StepInfo(None, "por confirmar", lo=lo, hi=hi)
+            if 0 < g / q < dmin - tol:
+                return StepInfo(_round(g / q, dec), "provável", n_obs=len(vals), lo=lo, hi=hi)
+            if g and abs(g / q - dmin) <= tol:  # o salto mais pequeno cabe em todos: é esse o passo
+                return StepInfo(_round(g / q, dec), "aprendido", n_obs=len(deltas), lo=lo, hi=hi)
         if deltas:
             dmin = min(deltas)
             uniform = all(abs(d - dmin) <= tol for d in deltas)

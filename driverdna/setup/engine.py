@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .advisor import advise, evaluate
 from .arranque import plano
-from .diagnose import analyse_stint, centros, fit_steer
+from .diagnose import analyse_stint, centros, despistes, fit_steer, junta_despistes
 from .params import from_raw_dict
 from .table import SetupTable
 
@@ -85,8 +85,12 @@ def run(laps, root: Path) -> list[dict]:
             _conditions_check(ev, a.cond, b.cond)
             history.append(ev)
         last = next((s for s in reversed(stints) if s.diag is not None), None)
-        latest_setup = _latest_setup(root, table, last.params if last else stints[-1].params)
+        fugas = despistes(stints[-1].laps)
+        # com a traseira a fugir conta o setup em que ela foge, mesmo sem voltas limpas para o medir
+        latest_setup = _latest_setup(root, table, last.params if last and len(fugas) < 2 else stints[-1].params)
         arranque = plano(car, track, last.cond if last else {}, latest_setup, table)
+        if last:
+            junta_despistes(last.diag, fugas, len(stints[-1].laps))
         adv = advise(last.diag, latest_setup, table, history, arranque["mudancas"]) if last else None
         if last:
             adv["checks"] = conditions_advice(last.cond, latest_setup, table) + adv["checks"]
