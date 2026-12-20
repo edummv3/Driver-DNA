@@ -837,6 +837,56 @@ def _arranque_card(res):
     return "".join(h)
 
 
+CONF_COR = {"alta": "#3fb950", "média": "#fbb315", "baixa": "#8b949e"}
+
+
+def _completo_card(res):
+    """Setup completo: o que mudar já (tudo de uma vez), a folha inteira e o que fazer depois de 5 voltas."""
+    fc = res.get("completo") or {}
+    if not fc.get("folha"):
+        return ""
+
+    def conf(c):
+        return f"<span class='chip' style='color:{CONF_COR.get(c, '#ccc')}'>confiança {_e(c)}</span>"
+
+    mud = fc.get("mudancas", [])
+    h = ["<div class='do' style='margin-bottom:14px'><div class='eyebrow'>Setup completo para hoje</div>"]
+    pf = fc.get("perfil") or {}
+    h.append(f"<h2>{'Muda estas ' + str(len(mud)) + ' coisas de uma vez' if len(mud) > 1 else 'Muda isto' if mud else 'O teu setup já está certo'}</h2>")
+    if pf.get("resumo"):
+        h.append(f"<p class='feel' style='margin-bottom:8px'>{_e(pf['resumo'])}</p>")
+    for it in mud:
+        warn = ("<div class='how warn'>Confirma no jogo: este salto ainda não foi visto na tua garagem.</div>"
+                if it.get("origem") in ("cerca", "por confirmar", "provável") else "")
+        h.append(f"<div class='move'><div class='what'><b>{_e(it['nome'])}</b>"
+                 f"<span class='from-to'>{_e(it['atual'])}<i>→</i>{_e(it['proposto'])}</span></div>{warn}"
+                 f"<p class='feel' style='margin-top:6px'>{_e(it['porque'])}</p>{conf(it['confianca'])}</div>")
+    b = fc.get("base")
+    if b:
+        h.append(f"<p class='feel' style='margin-top:10px'>O resto vem do teu melhor stint aqui: {_lap(b['melhor'])}, "
+                 f"média das voltas rápidas {_lap(b['media_top'])} ({b['n']} voltas limpas). Todos os valores já apareceram no teu jogo ou vêm da tabela de saltos.</p>")
+    h.append("<details class='more' style='margin-top:12px'><summary>Folha inteira (todos os parâmetros)</summary>")
+    tema = None
+    for it in fc["folha"]:
+        if it["tema"] != tema:
+            tema = it["tema"]
+            h.append(f"<div class='sec'>{_e(tema)}</div>")
+        val = (f"{_e(it['atual'])} <i style='font-style:normal;color:var(--quiet)'>→</i> <b>{_e(it['proposto'])}</b>" if it["muda"]
+               else f"<b>{_e(it['atual'])}</b> <span class='feel'>fica</span>")
+        h.append(f"<div class='vs-row'><div class='t'><span>{_e(it['nome'])}</span><span>{val}</span></div>"
+                 f"<div class='feel'>{_e(it['porque'])}</div>{conf(it['confianca'])}</div>")
+    h.append("</details>")
+    if fc.get("afinacao"):
+        h.append("<div class='sec'>Depois de 5 voltas limpas</div><p class='feel'>A app mede e diz qual destes grupos aplicar. "
+                 "Cada grupo muda 2 coisas que puxam para o mesmo lado: uma sessão chega para afinar.</p><ul class='trust'>")
+        for g in fc["afinacao"]:
+            faz = "; ".join(f"{_e(x['nome'])} {_e(x['de'])} → {_e(x['para'])}" for x in g["faz"])
+            h.append(f"<li><span class='ic'>›</span><div><b>{_e(g['se'])}</b><div>{faz}</div><div class='small'>{_e(g['porque'])}</div></div></li>")
+        h.append("</ul>")
+    h.append("</div>")
+    return "".join(h)
+
+
 def _simple_section(res, sid, hidden):
     last, adv = res["last"], res["advice"]
     laps = sorted(l.lap_time for l in last.laps if l.meta.get("valid", True))
@@ -850,9 +900,14 @@ def _simple_section(res, sid, hidden):
          + "".join(f"<span class='chip'>{_e(x)}</span>" for x in chips) + "</div>"]
     for w in last.diag.warnings:
         h.append(f"<div class='card small'><span class='warn'>▲</span> {_e(w)}</div>")
-    h.append(_arranque_card(res))
+    h.append(_completo_card(res) or _arranque_card(res))
     h.append(_verdict_box(res, adv))
-    if any(m.get("id") == "asa" for m in (res.get("arranque") or {}).get("mudancas", [])):
+    folha_nova = bool((res.get("completo") or {}).get("mudancas"))
+    if folha_nova:
+        # A folha completa muda o carro: as sugestões de uma mudança de cada vez ficam para depois de a testar.
+        h.append("<div class='verdict v-none'><b>O próximo passo vem depois de 5 voltas com esta folha.</b>"
+                 "<div class='small'>A app mede o carro novo e diz qual dos grupos de afinação aplicar.</div></div>")
+    elif any(m.get("id") == "asa" for m in (res.get("arranque") or {}).get("mudancas", [])):
         # Mudar a asa muda o equilíbrio: afinar o equilíbrio agora seria afinar um carro que já não existe.
         m = adv.get("main")
         nxt = f" Se depois a app ainda vir o mesmo problema, a seguinte é: <b>{_e(m.title)}</b>." if m else ""
@@ -864,7 +919,8 @@ def _simple_section(res, sid, hidden):
     h.append(_vs_others(res))
     h.append(_carmap(last.diag))
     h.append(_driving(res, adv))
-    h.append(_plan(res, adv))
+    if not folha_nova:
+        h.append(_plan(res, adv))
     h.append("<details class='more'><summary>Ver todos os dados (para quem quer o detalhe)</summary>" + _section(res, sid + "d", False).replace("class='session'", "class='detail'", 1) + "</details>")
     h.append("</section>")
     return "".join(h)

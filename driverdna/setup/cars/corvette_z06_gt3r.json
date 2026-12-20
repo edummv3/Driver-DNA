@@ -182,7 +182,11 @@
         "level": "Pouco apoio (Low a Minimum)"
       }
     ],
-    "downforce_src": "p. 22: velocidade máxima abaixo de 250 km/h = muito apoio; 250 a 270 = médio; acima de 270 = pouco"
+    "downforce_src": "p. 22: velocidade máxima abaixo de 250 km/h = muito apoio; 250 a 270 = médio; acima de 270 = pouco",
+    "aero_model": {
+      "pct_frente_por_grau_asa": -1.075,
+      "src": "Calculadora aerodinâmica do jogo com as mesmas alturas (38/46 mm): asa 9,5° = 41,2% à frente, asa 5,5° = 45,5% (setups do Eduardo, 20/12/2026). Cada grau de asa a menos põe ~1,1% do apoio para a frente."
+    }
   },
   "garage_seen": {
     "date": "2026-12-20",
