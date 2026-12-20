@@ -38,7 +38,8 @@ class Stint:
 
     @property
     def start(self) -> str:
-        return min(l.meta.get("recorded_at", "") for l in self.laps)
+        # 'feita_em' é a hora de cada volta; 'recorded_at' é a hora a que o gravador (ou a app) abriu
+        return min(l.meta.get("feita_em") or l.meta.get("recorded_at", "") for l in self.laps)
 
 
 def build_stints(laps) -> dict:
@@ -75,7 +76,7 @@ def run(laps, root: Path) -> list[dict]:
         steer = fit_steer(validas, L, table.spec.get("steer_ratio")) if len(validas) >= 3 else None
         curvas = centros(validas) if len(validas) >= 3 else None
         for st in stints:
-            table.observe(st.params)
+            table.registar(st.params)  # entre stints podem ter sido vários cliques: nunca conta como um
             st.diag = analyse_stint(st.laps, L=L, max_rpm=max_rpm, steer=steer, centres=curvas)
         history = []
         for a, b in zip(stints, stints[1:]):

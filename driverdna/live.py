@@ -163,7 +163,7 @@ class Ligacao(threading.Thread):
             table = SetupTable(self.dados, car)
             stints = build_stints(load_laps(self.dados)).get((car, track), [])
             for st in stints:
-                table.observe(st.params)
+                table.registar(st.params)  # só em memória: o aprendiz da garagem é o único que escreve a tabela
                 st.diag = analyse_stint(st.laps, L=table.spec.get("wheelbase_m", 2.7), max_rpm=table.spec.get("redline_rpm", 0))
         except Exception:
             traceback.print_exc()
