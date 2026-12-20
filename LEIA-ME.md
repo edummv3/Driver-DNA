@@ -1,0 +1,114 @@
+# Driver DNA — protótipo (Fase 0)
+
+Grava as tuas voltas no **iRacing** e diz-te, para o carro que estás a conduzir, **onde estás a perder tempo e porquê**, curva a curva. A referência és tu: a tua melhor passagem em cada curva e a tua volta teórica (soma dos teus melhores troços), sempre no mesmo carro e na mesma pista.
+
+Os limiares das competências são provisórios e vão ser afinados com voltas reais.
+
+## A app (a forma mais simples)
+
+Duplo clique no atalho **Driver DNA** do ambiente de trabalho. Tudo está na mesma janela: grava as voltas e mostra os dois relatórios. Não é preciso calibrar nada: a app aprende os saltos sozinha quando mudas um parâmetro de cada vez. Os ficheiros `.bat` descritos abaixo continuam a funcionar, mas não são precisos. Não uses a app e o `gravar.bat` ao mesmo tempo: as voltas ficavam gravadas a dobrar. Se algo falhar, os pormenores ficam em `driver-dna.log`.
+
+## 1. Instalar (uma vez)
+
+1. Instala o Python 3.12 ou mais recente em [python.org/downloads](https://www.python.org/downloads/). No instalador, marca **"Add python.exe to PATH"**.
+2. Descompacta esta pasta onde quiseres (por exemplo `Documentos\driver-dna`).
+3. Faz duplo clique em **`instalar.bat`**. Instala o `numpy` e o `pyirsdk`, a biblioteca que lê o SDK oficial do iRacing.
+
+No iRacing não é preciso configurar nada: o SDK de telemetria está sempre ligado enquanto o simulador está aberto.
+
+## 2. Ver um exemplo sem conduzir
+
+Duplo clique em **`demo.bat`**. Cria voltas de um piloto virtual em 3 carros do iRacing (Porsche 963 GTP, BMW M4 GT3 e Global Mazda MX-5 Cup) e abre o relatório. O piloto virtual tem hábitos e fraquezas programados (bloqueia rodas numa curva, patina noutra, fica sem pedais antes de acelerar…) e o relatório deve encontrá-los. O relatório de exemplo avisa no topo que os dados são simulados.
+
+## 3. Gravar as tuas voltas
+
+1. Duplo clique em **`gravar.bat`** (pode ficar aberto antes ou depois de abrires o iRacing).
+2. Conduz normalmente (treino, qualificação ou corrida). Cada volta completa aparece na janela e fica guardada em `dados\`.
+3. Fecha a janela ou carrega em Ctrl+C quando acabares.
+
+Para a análise fazer sentido: pelo menos **8–10 voltas limpas** com o mesmo carro na mesma pista. Cada combinação carro + pista é analisada à parte. A primeira volta é descartada se começares a gravar a meio. Uma volta com saída de pista, incidente (x) ou passagem pelas boxes fica marcada como inválida.
+
+## 4. Ver o relatório
+
+Duplo clique em **`relatorio.bat`**. Abre `relatorio\driver-dna.html` no browser (funciona sem internet). Se tiveres gravado vários carros ou pistas, escolhes a sessão nos botões do topo; a mais recente aparece primeiro.
+
+Também é criado `relatorio\dna.json` com todos os números.
+
+## 5. Setup à tua condução (novo)
+
+A app lê o setup do carro pelo SDK do iRacing, mede como o carro se comporta **com a tua condução** e diz-te **uma mudança de cada vez**, em cliques, com o valor antes e depois. O iRacing não deixa alterar o setup por fora: tu fazes o clique na garagem e a app confirma.
+
+Começa pelo **Chevrolet Corvette Z06 GT3.R** (limites e efeitos tirados do manual oficial do iRacing). Outros carros funcionam com o que a app aprende na tua garagem, até terem o ficheiro do manual.
+
+**Opcional: deduzir saltos das sessões antigas.** O `setup-historico.bat` lê os `.ibt` de `Documentos\iRacing\telemetry`. Só ajuda se tiveres usado setups diferentes: com 4 ou mais valores do mesmo parâmetro, o salto fica **provável** e confirma-se no jogo.
+
+**Opcional, uma vez por carro: calibrar os saltos (5 minutos)**
+1. Abre o iRacing numa sessão de treino com o carro e abre a Garagem.
+2. Duplo clique em **`setup-calibrar.bat`**.
+3. Em cada parâmetro clica **uma vez para a direita e uma vez para a esquerda**. Nas molas, duas ou três vezes para cada lado. A janela mostra o salto que aprendeu (por exemplo "Repartição de travagem: 54.0% -> 54.5%").
+Sem isto a app sugere na mesma, mas nos parâmetros sem salto conhecido diz só "1 clique" e lê o valor depois. Nunca sugere um valor que o jogo não tenha.
+
+**Em cada sessão**
+1. Abre o `gravar.bat` e faz **pelo menos 8 voltas limpas** com o mesmo setup. No fim, volta às boxes (assim a app lê as temperaturas e pressões dos pneus).
+2. Duplo clique em **`setup.bat`**. Abre `relatorio\driver-dna-setup.html` com:
+   - **Próximo passo**: a mudança principal (onde está na garagem, quantos cliques, de que valor para que valor, porquê, e o que pode piorar) e alternativas.
+   - **Primeiro, a condução**: o que muda de volta para volta conforme conduzes. Isso não se resolve com setup.
+   - **Equilíbrio**: subviragem e sobreviragem na entrada, meio e saída das curvas lentas, médias e rápidas, e curva a curva.
+   - **Travagem e tração**, **Pneus**, **Aero e caixa**, **O teu setup** (cada parâmetro com passo, limites e fonte) e **Testes**.
+3. Faz a mudança, grava mais 8 voltas e corre o `setup.bat` outra vez. O separador **Testes** diz se melhorou (tempo e comportamento) ou se deves voltar ao valor anterior.
+
+Para ver um exemplo sem conduzir: **`setup-demo.bat`** (Corvette e piloto virtuais; o relatório avisa que os dados são simulados).
+
+**Comparação com os outros carros**: numa sessão com outros carros da tua classe (treino aberto, qualificação, corrida), o gravador regista onde está cada carro e a app mede a velocidade de todos nas retas, sem contar passagens em aspiração. Se sais da curva igual e chegas ao fim da reta mais lento, é o setup (asa, rake ou caixa). Se já sais mais lento, é a saída da curva. Compara primeiro com carros iguais ao teu; se não houver pelo menos 2, com a classe (atenção: o BoP dá velocidades diferentes a carros diferentes).
+
+**Condições**: cada volta guarda a temperatura do ar e da pista, a chuva e se a pista está molhada. Um teste antes/depois só conta se a pista estiver a ±6 °C e com o mesmo seco/molhado. Com chuva a app confere os pneus de chuva e o ABS e TC entre 7 e 11 (manual p. 15); com pista quente avisa para as pressões e para mais apoio (manual p. 22).
+
+**Como mede o comportamento**: compara o volante que dás com o que a curva pedia (distância entre eixos × curvatura real, tirada da rotação do carro). A desmultiplicação da direção é estimada a partir das tuas voltas. Perto do limite, volante a mais = a frente satura (subviragem); a menos ou contra-brecagem = a traseira sai (sobreviragem). Depois compara cada passagem com as tuas entradas (velocidade de entrada, travão a virar, rapidez no acelerador) para separar o que é do carro e o que é da condução.
+
+**Limites atuais**: os limiares são provisórios até serem afinados com as tuas voltas reais; temperaturas dos pneus só depois de voltar às boxes; alturas ao solo em andamento só se o iRacing gravar esses canais no carro.
+
+## O que é medido em cada curva
+
+| Medição | Como (no iRacing) |
+| --- | --- |
+| Tempo perdido | Tempo no troço da curva face à tua passagem mais rápida |
+| Ponto e distância de travagem | Onde começas e acabas de travar (LapDist) |
+| Pressão máxima e ataque ao pedal | Pico do travão (BrakeRaw) e tempo até lá chegar |
+| Desaceleração máxima | Em g (LongAccel) |
+| Bloqueio de rodas | O carro desacelera menos do que é normal para esse pedal e essa velocidade |
+| ABS | Quando o ABS está ativo (BrakeABSactive), em carros com ABS |
+| Trail braking | Parte da travagem feita com o volante virado |
+| Tempo sem pedais | Entre largar o travão e começar a acelerar |
+| Velocidade de entrada, mínima e de saída | km/h |
+| Mudança no ápex | Comparada com a tua melhor passagem |
+| Acelerador | Quando começas a acelerar, quando chegas a fundo, levantamentos |
+| Patinagem | O motor sobe de rotação mais do que o carro ganha velocidade |
+| Controlo de tração | Acelerador aplicado (Throttle) abaixo do pedido (ThrottleRaw) |
+| Escorregamento da traseira | Ângulo de deriva do carro acima de 5° (VelocityX/VelocityY) |
+| Correções de volante | Inversões do volante a meio da curva |
+| Passagens de caixa | Rotação na mudança face às luzes de mudança do carro |
+
+As dicas têm em conta as ajudas que o carro tem (ABS, controlo de tração, equilíbrio de travagem), que o iRacing indica para cada carro.
+
+## Limitações conhecidas
+
+- Só Windows e só iRacing, por agora.
+- O iRacing não dá em direto a velocidade de cada roda: bloqueios e patinagem são estimados (desaceleração e rotações do motor) e bloqueios muito curtos podem escapar.
+- O iRacing não dá em direto a posição do carro: o mapa da pista é desenhado a partir da velocidade e do rumo, por isso pode não fechar perfeitamente.
+- Temperaturas e desgaste dos pneus só são atualizados quando paras nas boxes, por isso não entram na análise volta a volta.
+- Os setores são terços da volta, não os setores oficiais da pista.
+- As recomendações comparam-te contigo próprio. Comparar com pilotos mais rápidos no mesmo carro fica para a fase seguinte.
+
+## Para programadores
+
+```
+python -m driverdna gravar | analisar | demo   [--dados PASTA] [--saida PASTA] [--nao-abrir] [--sim iracing|lmu]
+python -m unittest discover tests
+```
+
+- `driverdna/sources/iracing.py` — leitura do SDK do iRacing (pyirsdk)
+- `driverdna/sources/lmu.py` — Le Mans Ultimate (guardado para mais tarde; `--sim lmu`)
+- `driverdna/recorder.py` — junta frames em voltas
+- `driverdna/analysis.py` — curvas, métricas por curva e por volta, volta teórica, recomendações, competências, hábitos
+- `driverdna/report.py` — relatório HTML
+- `driverdna/demo.py` — piloto virtual para testes

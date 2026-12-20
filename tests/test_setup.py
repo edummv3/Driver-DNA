@@ -1,0 +1,198 @@
+"""Testes do módulo de setup. Correr com: python -m unittest discover tests"""
+
+import datetime
+import tempfile
+import unittest
+from pathlib import Path
+
+from driverdna.setup import demo
+from driverdna.setup.engine import run
+from driverdna.setup.params import garage_location, parse_value, read_setup
+from driverdna.setup.table import SetupTable
+from driverdna.storage import load_laps
+
+CAR = "Chevrolet Corvette Z06 GT3.R"
+
+
+class Parsing(unittest.TestCase):
+    def test_values(self):
+        v = parse_value("599 lbs/in")
+        self.assertEqual((v.num, v.unit), (599.0, "lbs/in"))
+        self.assertAlmostEqual(v.base()[0], 104.9, places=1)
+        self.assertEqual(parse_value("54.0%").decimals, 1)
+        self.assertEqual(parse_value("3 (ABS)").num, 3.0)
+        self.assertEqual(parse_value("FIA").text, "FIA")
+        self.assertEqual(parse_value("112F, 113F, 114F").nums, [112.0, 113.0, 114.0])
+        self.assertEqual(parse_value('1.693"').unit, '"')
+
+    def test_identify_corvette(self):
+        p = read_setup(demo.BASE_SETUP_IMPERIAL)
+        for pid in ("arb_f", "arb_r", "bias", "abs", "tc", "spring_lf", "camber_rr", "toe_lr", "toe_front_f",
+                    "wing", "diff_preload", "diff_faces", "gear_stack", "lsc_f", "hsr_r", "pressure_lf", "temps_rf"):
+            self.assertIn(pid, p, pid)
+        self.assertTrue(p["wing"].path.startswith("Chassis"))  # não a da calculadora aerodinâmica
+        self.assertFalse(p["cross_weight"].adjustable)
+        self.assertEqual(garage_location(p["arb_f"].path), "Chassis › Front Brakes › ARB Blades")
+
+
+class Table(unittest.TestCase):
+    def test_manual_and_learned_steps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = SetupTable(Path(tmp), CAR)
+            s0 = demo.BASE_SETUP_IMPERIAL
+            for s in (s0, demo.set_value(s0, "Chassis.InCarAdjustments.BrakePressureBias", "54.5%"),
+                      demo.set_value(s0, "Chassis.InCarAdjustments.BrakePressureBias", "55.0%")):
+                t.observe(read_setup(s))
+            p = read_setup(s0)
+            # manual: barra 0-6, 6 = mais macia
+            self.assertEqual(t.target(p["arb_f"], 1)[0].raw, "5")
+            p6 = read_setup(demo.set_value(s0, "Chassis.FrontBrakes.ArbBlades", "6"))
+            self.assertEqual(t.target(p6["arb_f"], 1)[1], "limite")
+            # aprendido na garagem: 0,5%
+            self.assertEqual(t.target(p["bias"], -1)[0].raw, "53.5%")
+            # ainda não visto: nunca inventa um valor
+            self.assertIsNone(t.target(p["diff_preload"], 1)[0])
+            # lista do manual
+            self.assertEqual(t.target(p["gear_stack"], 1)[0].text, "Daytona")
+            self.assertEqual(t.target(p["abs"], 1)[0].raw, "4 (ABS)")
+
+    def test_irregular_values_use_neighbours(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = SetupTable(Path(tmp), CAR)
+            s0 = demo.BASE_SETUP_IMPERIAL
+            for v in ("599 lbs/in", "628 lbs/in", "599 lbs/in", "571 lbs/in"):
+                t.observe(read_setup(demo.set_value(s0, "Chassis.LeftFront.SpringRate", v)))
+            p = read_setup(s0)
+            self.assertEqual(t.target(p["spring_rf"], 1)[0].raw, "628 lbs/in")  # lado direito usa o que se viu no esquerdo
+            self.assertEqual(t.target(p["spring_lf"], -1)[0].raw, "571 lbs/in")
+            self.assertIsNone(t.target(p["spring_lf"], 2)[0])  # 2 cliques acima ainda não visto
+
+
+class Historico(unittest.TestCase):
+    def test_sessoes_antigas_dao_passo_provavel_e_nunca_um_clique(self):
+        import os
+
+        from driverdna.setup.historico import learn
+
+        def cs(bias, camber):
+            s = demo.set_value(demo.BASE_SETUP_IMPERIAL, "Chassis.InCarAdjustments.BrakePressureBias", f"{bias:.1f}%")
+            return demo.set_value(s, "Chassis.LeftFront.Camber", camber)
+
+        seq = [cs(54.0, "-3.5 deg"), cs(56.5, "-3.5 deg"), cs(56.5, "-3.2°"), cs(56.5, "-3.0 degrees"), cs(56.5, "-3.8 deg")]
+        with tempfile.TemporaryDirectory() as tmp:
+            root, files = Path(tmp), {}
+            for i, c in enumerate(seq):
+                f = root / f"s{i}.ibt"
+                f.write_text("x")
+                os.utime(f, (1e9 + i, 1e9 + i))
+                files[f] = c
+            st = learn(root / "dados", list(files), reader=lambda f: (CAR, files[f]))
+            self.assertEqual(st["read"], 5)
+            t, p = SetupTable(root / "dados", CAR), read_setup(seq[-1])
+            self.assertEqual(t.info(p["bias"]).source, "por confirmar")  # 54.0 -> 56.5 podem ser 5 cliques
+            self.assertEqual((t.info(p["camber_lf"]).source, t.info(p["camber_lf"]).step), ("provável", 0.1))
+            self.assertFalse((t.path.parent / "ultimo_setup.json").exists())  # não mexe no último setup do jogo
+
+
+class EndToEnd(unittest.TestCase):
+    def test_virtual_corvette(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            demo.EXTRA_BALANCE.clear()
+            demo.generate(root)
+            r = run(load_laps(root), root)[0]
+            first = r["stints"][0].diag
+            keys = {s.key: s for s in first.symptoms}
+            # carro: subviragem a meio das lentas; condução: sobreviragem a sair (só nas voltas agressivas)
+            self.assertIn("US_meio_lenta", keys)
+            self.assertLess(keys["US_meio_lenta"].driver_share, 0.3)
+            self.assertIn("OS_saida_lenta", keys)
+            self.assertGreaterEqual(keys["OS_saida_lenta"].driver_share, 0.5)
+            self.assertAlmostEqual(first.steer.gradient_deg_per_g, 0.9, delta=0.15)
+            # teste antes/depois: barra dianteira 4 -> 5 melhorou
+            ev = r["history"][0]
+            self.assertEqual(ev["changes"], [("arb_f", "4", "5")])
+            self.assertEqual(ev["verdict"], "melhorou")
+
+
+class Comparacao(unittest.TestCase):
+    def test_mesmo_setup_nao_parece_outro_carro(self):
+        """Duas metades do mesmo stint, com a referência comum, não podem dar 'melhor' nem 'pior'."""
+        from driverdna.setup.advisor import evaluate
+        from driverdna.setup.diagnose import analyse_stint, fit_steer
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            demo.EXTRA_BALANCE.clear()
+            demo.generate(root)
+            st = run(load_laps(root), root)[0]["stints"]
+            laps = [l for l in st[0].laps if l.meta["valid"]]
+            sm = fit_steer(laps, 2.718, 13.6)
+            self.assertAlmostEqual(sm.a, 13.6 / demo.STEER_MAX, places=6)
+            a, b = laps[::2], laps[1::2]
+            self.assertGreaterEqual(min(len(a), len(b)), 3)
+            ev = evaluate({"params": st[0].params, "laps": a, "diag": analyse_stint(a, L=2.718, steer=sm)},
+                          {"params": st[1].params, "laps": b, "diag": analyse_stint(b, L=2.718, steer=sm)})
+            self.assertFalse([x for x in ev["behaviour"] if x["worse"]])
+            self.assertNotIn("revert", ev)
+
+
+class Conditions(unittest.TestCase):
+    def test_test_not_trusted_when_track_temp_changes(self):
+        from driverdna.setup.engine import _conditions_check
+        ev = {"verdict": "piorou", "revert": [("arb_f", "4")]}
+        _conditions_check(ev, {"track_c": 28.0, "wet": False}, {"track_c": 41.0, "wet": False})
+        self.assertIn("condições diferentes", ev["verdict"])
+        self.assertNotIn("revert", ev)
+
+    def test_wet_advice(self):
+        from driverdna.setup.engine import conditions_advice
+        with tempfile.TemporaryDirectory() as tmp:
+            t = SetupTable(Path(tmp), CAR)
+            adv = conditions_advice({"track_c": 18.0, "wet": True}, read_setup(demo.BASE_SETUP_IMPERIAL), t)
+            txt = " ".join(a["txt"] for a in adv)
+            self.assertIn("Wet", txt)
+            self.assertIn("entre 7 e 11", txt)
+
+
+class TestJuntas(unittest.TestCase):
+    def _diag(self, *sint, **balance):
+        from types import SimpleNamespace as NS
+        sy = [NS(kind=k, phase=p, cls=c, key=f"{k}_{p}_{c}", severity=sev, consistency=0.8, driver_share=0.0, label=k) for k, p, c, sev in sint]
+        bal = {(p, c): 0.0 for p in ("entrada", "meio", "saida") for c in ("lenta", "media", "rapida")}
+        bal.update({(s.phase, s.cls): s.severity * (1 if s.kind == "US" else -1) for s in sy})
+        return NS(symptoms=sy, balance=bal, traction={}, braking={}, kerbs={}, style={}, speed={})
+
+    def _junta(self, diag):
+        from driverdna.setup.advisor import combine, rank_remedies
+        with tempfile.TemporaryDirectory() as tmp:
+            t = SetupTable(Path(tmp), CAR)
+            return combine(diag, rank_remedies(diag, read_setup(demo.BASE_SETUP_IMPERIAL), t))
+
+    def test_um_so_problema_uma_so_mudanca(self):
+        self.assertEqual(len(self._junta(self._diag(("US", "meio", "lenta", 1.5)))), 1)
+
+    def test_problemas_opostos_dao_mudancas_juntas(self):
+        j = self._junta(self._diag(("US", "meio", "lenta", 1.5), ("OS", "saida", "media", 1.5)))
+        self.assertGreater(len(j), 1)
+        self.assertEqual(len({s.remedy.base for s in j}), len(j))
+        self.assertLess(sum(s.remedy.eff["meio"] for s in j), 0)  # continua a resolver a frente a meio
+        self.assertTrue(all(s.junto for s in j[1:]))
+
+
+class TestEfeitos(unittest.TestCase):
+    def test_cada_mudanca_diz_o_que_faz(self):
+        from types import SimpleNamespace as NS
+        from driverdna.setup.advisor import REMEDIES
+        from driverdna.setup.report import efeitos
+        for r in REMEDIES.values():
+            self.assertTrue(any(efeitos(r)), r.key)
+        bom, troca = efeitos(REMEDIES["wing_up"], [NS(kind="OS")])
+        self.assertIn("traseira fica mais presa", bom[0])
+        self.assertIn("Menos velocidade de ponta nas retas.", troca)
+        bom, troca = efeitos(REMEDIES["preload_up"], [NS(kind="OS")])
+        self.assertIn("a entrar e no meio", bom[0])
+        self.assertIn("A traseira fica mais solta a sair.", troca)
+
+
+if __name__ == "__main__":
+    unittest.main()

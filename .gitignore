@@ -1,0 +1,11 @@
+# voltas e dados pessoais: nunca enviar
+dados/
+dados-*/
+relatorio/
+relatorio-demo/
+janela/
+*.log
+*.ibt
+__pycache__/
+*.pyc
+.venv/

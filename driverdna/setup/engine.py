@@ -1,0 +1,172 @@
+"""Junta tudo: voltas gravadas -> stints por setup -> diagnóstico -> sugestões e testes."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+from .advisor import advise, evaluate
+from .diagnose import analyse_stint, fit_steer
+from .params import from_raw_dict
+from .table import SetupTable
+
+
+@dataclass
+class Stint:
+    car: str
+    track: str
+    setup_hash: str
+    params: dict
+    laps: list
+    diag: object = None
+
+    @property
+    def cond(self) -> dict:
+        """Condições medianas do stint: ar e pista (°C), chuva (%), molhado (sim/não)."""
+        import statistics
+
+        out = {}
+        for k in ("air_c", "track_c", "rain_pct", "wetness", "declared_wet"):
+            vals = [l.meta["cond"][k] for l in self.laps if isinstance(l.meta.get("cond"), dict) and k in l.meta["cond"]]
+            if vals:
+                out[k] = statistics.median(vals)
+        if out:
+            out["wet"] = bool(out.get("declared_wet", 0) >= 0.5 or out.get("wetness", 0) >= 3)
+        return out
+
+    @property
+    def start(self) -> str:
+        return min(l.meta.get("recorded_at", "") for l in self.laps)
+
+
+def build_stints(laps) -> dict:
+    """{(carro, pista): [Stint por ordem de tempo]} - só voltas com setup gravado."""
+    groups: dict = {}
+    for l in laps:
+        m = l.meta
+        if not m.get("setup"):
+            continue
+        key = (m.get("car", "?"), m.get("track", "?"))
+        groups.setdefault(key, []).append(l)
+    out = {}
+    for key, ls in groups.items():
+        ls.sort(key=lambda l: (l.meta.get("recorded_at", ""), l.meta.get("lap_index", 0)))
+        stints = []
+        for l in ls:
+            h = l.meta.get("setup_hash")
+            if stints and stints[-1].setup_hash == h:
+                stints[-1].laps.append(l)
+            else:
+                stints.append(Stint(key[0], key[1], h, from_raw_dict(l.meta["setup"], l.meta.get("setup_paths")), [l]))
+        out[key] = stints
+    return out
+
+
+def run(laps, root: Path) -> list[dict]:
+    """Uma análise por carro + pista, com o stint mais recente e o histórico de testes."""
+    results = []
+    for (car, track), stints in build_stints(laps).items():
+        table = SetupTable(root, car)
+        L = table.spec.get("wheelbase_m", 2.7)
+        max_rpm = table.spec.get("redline_rpm") or stints[-1].laps[0].meta.get("max_rpm", 0)
+        validas = [l for st in stints for l in st.laps if l.meta.get("valid", True)]
+        steer = fit_steer(validas, L, table.spec.get("steer_ratio")) if len(validas) >= 3 else None
+        for st in stints:
+            table.observe(st.params)
+            st.diag = analyse_stint(st.laps, L=L, max_rpm=max_rpm, steer=steer)
+        history = []
+        for a, b in zip(stints, stints[1:]):
+            ev = evaluate({"params": a.params, "laps": a.laps, "diag": a.diag},
+                          {"params": b.params, "laps": b.laps, "diag": b.diag})
+            ev["from"], ev["to"] = a.start, b.start
+            _conditions_check(ev, a.cond, b.cond)
+            history.append(ev)
+        last = next((s for s in reversed(stints) if s.diag is not None), None)
+        latest_setup = _latest_setup(root, table, last.params if last else stints[-1].params)
+        adv = advise(last.diag, latest_setup, table, history) if last else None
+        if last:
+            adv["checks"] = conditions_advice(last.cond, latest_setup, table) + adv["checks"]
+        straight = {"available": False}
+        if last:
+            from .straights import compare, straight_advice
+
+            valid = [l for l in last.laps if l.meta.get("valid", True)]
+            straight = compare(valid, last.laps[0].meta.get("track_length", 0), car)
+            adv["checks"] = straight_advice(straight, latest_setup, table, last.diag) + adv["checks"]
+        results.append({"car": car, "track": track, "spec": table.spec, "table": table, "stints": stints,
+                        "last": last, "advice": adv, "history": history, "params": latest_setup,
+                        "straight": straight})
+    return results
+
+
+def _latest_setup(root: Path, table: SetupTable, params: dict) -> dict:
+    """Usa o último setup lido na garagem (traz as temperaturas do fim do stint), se for o mesmo setup."""
+    p = Path(root) / "setup" / table.spec["id"] / "ultimo_setup.json"
+    if not p.exists():
+        return params
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except ValueError:
+        return params
+    latest = from_raw_dict(raw.get("setup", {}), raw.get("paths"))
+    same = all(latest.get(pid) and latest[pid].value.raw == q.value.raw for pid, q in params.items() if q.adjustable)
+    if not same:
+        return params
+    merged = dict(params)
+    for pid, q in latest.items():
+        if not q.adjustable:
+            merged[pid] = q
+    return merged
+
+
+def _conditions_check(ev: dict, ca: dict, cb: dict):
+    """Um teste só vale se as condições forem parecidas (pista ±6 °C, mesmo seco/molhado)."""
+    ev["cond_before"], ev["cond_after"] = ca, cb
+    notes = []
+    if ca.get("wet") != cb.get("wet") and ca and cb:
+        notes.append("um stint foi em seco e o outro em molhado")
+    if "track_c" in ca and "track_c" in cb and abs(ca["track_c"] - cb["track_c"]) > 6:
+        notes.append(f"a pista passou de {ca['track_c']:.0f} °C para {cb['track_c']:.0f} °C")
+    if notes:
+        ev["why"] = ("Condições diferentes: " + " e ".join(notes) + ". A diferença de tempo pode ser da pista e não do setup; "
+                     "repete o teste em condições parecidas. " + ev.get("why", "")).strip()
+        if ev["verdict"] in ("melhorou", "piorou"):
+            ev["verdict"] = f"{ev['verdict']} (condições diferentes)"
+        ev.pop("revert", None)  # com condições diferentes não se manda reverter: repete-se o teste
+
+
+def conditions_advice(cond: dict, params: dict, table) -> list[dict]:
+    """Verificações ligadas ao tempo: chuva e temperatura (manual p. 12, 15 e 22)."""
+    out = []
+    if not cond:
+        return [{"kind": "info", "txt": "Sem dados de temperatura e chuva neste stint (gravação antiga). Grava com a versão nova para a app ter isto em conta.", "src": ""}]
+    spec = table.spec.get("params", {})
+    air, trk = cond.get("air_c"), cond.get("track_c")
+    desc = []
+    if air is not None:
+        desc.append(f"ar {air:.0f} °C")
+    if trk is not None:
+        desc.append(f"pista {trk:.0f} °C")
+    if cond.get("rain_pct"):
+        desc.append(f"chuva {cond['rain_pct']:.0f}%")
+    desc.append("pista molhada" if cond.get("wet") else "pista seca")
+    out.append({"kind": "info", "txt": "Condições deste stint: " + ", ".join(desc) + ". As sugestões e os testes têm isto em conta.", "src": ""})
+    tyre = params.get("tyre_type")
+    if cond.get("wet"):
+        if tyre and not any(w in tyre.value.raw.lower() for w in ("wet", "molhado")):  # o jogo pode estar em português
+            out.append({"kind": "aviso", "txt": f"A pista está molhada e tens pneus {tyre.value.raw}. Para chuva, muda o tipo de pneu para Wet.", "src": "Manual p. 12"})
+        for pid, name in (("abs", "ABS"), ("tc", "controlo de tração")):
+            p, sp = params.get(pid), spec.get(pid, {})
+            if p and p.value.is_number and "wet" in sp and p.value.num < sp["wet"][0]:
+                out.append({"kind": "sugestao", "txt": f"Com chuva o manual recomenda o {name} entre {sp['wet'][0]} e {sp['wet'][1]}; tens {p.value.raw}.", "src": sp.get("src", "")})
+    else:
+        for pid, name in (("abs", "ABS"), ("tc", "controlo de tração")):
+            p, sp = params.get(pid), spec.get(pid, {})
+            if p and p.value.is_number and "dry" in sp and p.value.num > sp["dry"][1]:
+                out.append({"kind": "aviso", "txt": f"Pista seca com o {name} em {p.value.raw}: o manual recomenda {sp['dry'][0]} a {sp['dry'][1]} em seco (7 a 11 é para chuva).", "src": sp.get("src", "")})
+    if trk is not None and trk >= 40 and not cond.get("wet"):
+        out.append({"kind": "info", "txt": f"Pista quente ({trk:.0f} °C): os pneus aquecem e ganham pressão mais depressa e escorregam mais. "
+                    "Vê as pressões a quente no separador Pneus. Com calor, o manual diz que compensa mais apoio aerodinâmico.",
+                    "src": table.spec.get("targets", {}).get("downforce_src", "") + " (temperaturas mais altas favorecem mais apoio)"})
+    return out

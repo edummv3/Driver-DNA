@@ -1,0 +1,212 @@
+"""Driver DNA - a app: uma janela com tudo (pista e relatórios).
+
+Abre-se pelo atalho do ambiente de trabalho (pythonw -m driverdna.app), sem
+janela de comandos. O aspeto está em janela.html, servido só para este PC
+(127.0.0.1, com uma chave no endereço) e mostrado pelo Edge numa janela própria,
+com perfil à parte. Quando essa janela fecha, a app termina. Os relatórios são
+feitos num processo à parte para nunca atrapalhar a gravação.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import os
+import secrets
+import subprocess
+import sys
+import threading
+import time
+import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from .live import Ligacao, resumo
+
+AQUI = Path(__file__).resolve().parent
+BASE = AQUI.parent
+TITULO = "Driver DNA"
+SEM_JANELA = 0x08000000  # CREATE_NO_WINDOW
+COMANDOS = {"setup": "setup", "conducao": "analisar", "exemplo": "setup-demo"}
+# Os relatórios também abrem sozinhos no browser; dentro da app ficam com as cores da janela.
+ESTILO = ("<style>:root{--bg:#151c26;--card:#1e2835;--card2:#2a3646;--ink:#eaf0f6;--quiet:#9aa9bb;--line:#2f3c4d}"
+          "body{font-family:Bahnschrift,'Segoe UI',sans-serif}.brand{display:none}.hero{background:#1e2835}</style></head>")
+
+
+class App:
+    def __init__(self, dados: Path, saida: Path, ligacao: Ligacao | None = None):
+        self.dados, self.saida = Path(dados), Path(saida)
+        self.lig = ligacao or Ligacao(self.dados)
+        self.ocupado = ""  # relatório que está a ser feito
+        self.falhou = ""
+        self.ficheiros = {"setup": self.saida / "driver-dna-setup.html", "conducao": self.saida / "driver-dna.html",
+                          "exemplo": BASE / "relatorio-demo" / "driver-dna-setup.html"}
+        self._trinco = threading.Lock()
+        self._vistas, self._res, self._ultima = -1, {}, 0.0
+
+    def _relatorio(self, tipo: str) -> dict:
+        f = self.ficheiros[tipo]
+        if not f.exists():
+            return {"existe": False}
+        m = f.stat().st_mtime
+        return {"existe": True, "versao": int(m), "quando": time.strftime("%d/%m às %H:%M", time.localtime(m)),
+                "antigo": tipo != "exemplo" and m < self._ultima}
+
+    def estado(self) -> dict:
+        lig = self.lig
+        with self._trinco:
+            if lig.voltas_guardadas != self._vistas:
+                self._vistas = lig.voltas_guardadas
+                self._res = resumo(self.dados)
+                self._ultima = max((f.stat().st_mtime for f in self.dados.rglob("*.csv.gz")), default=0.0)
+            r = self._res
+        return {"estado": lig.estado, "gravar": lig.gravar, "erro": lig.erro,
+                "total": r["total"], "com_setup": r["com_setup"], "seguidas": r["seguidas"], "carro": r["carro"], "pista": r["pista"],
+                "ultimas": [{"tempo": m["lap_time"], "limpa": bool(m.get("valid")), "motivo": m.get("motivo", "")} for m in r["ultimas"]],
+                "ocupado": self.ocupado, "falhou": self.falhou, "relatorios": {t: self._relatorio(t) for t in COMANDOS}}
+
+    def pedir(self, rota: str) -> bool:
+        if rota == "gravar":
+            self.lig.gravar = not self.lig.gravar
+        elif rota.startswith("relatorio/") and rota[10:] in COMANDOS:
+            with self._trinco:
+                if self.ocupado:
+                    return True
+                self.ocupado, self.falhou = rota[10:], ""
+            threading.Thread(target=self._gera, args=(rota[10:],), daemon=True).start()
+        else:
+            return False
+        return True
+
+    def _gera(self, tipo: str):
+        inicio, ok = time.time(), False
+        try:
+            exe = Path(sys.executable).with_name("python.exe")
+            p = subprocess.run([str(exe), "-m", "driverdna", COMANDOS[tipo], "--nao-abrir", "--dados", str(self.dados), "--saida", str(self.saida)],
+                               cwd=BASE, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               creationflags=SEM_JANELA, timeout=600)
+            print(f"[{tipo}] saída {p.returncode}\n{p.stdout}{p.stderr}")
+            f = self.ficheiros[tipo]
+            ok = p.returncode == 0 and f.exists() and f.stat().st_mtime >= inicio - 2
+        except Exception:
+            traceback.print_exc()
+        self.falhou = "" if ok else tipo
+        self.ocupado = ""
+
+
+def servidor(app: App) -> tuple[ThreadingHTTPServer, str]:
+    chave = secrets.token_urlsafe(18)
+
+    class Pedido(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _rota(self) -> str | None:
+            porta = self.server.server_address[1]
+            if self.headers.get("Host") != f"127.0.0.1:{porta}" or not self.path.startswith(f"/{chave}/"):
+                self.send_error(404)
+                return None
+            return self.path[len(chave) + 2:].split("?")[0]
+
+        def _envia(self, corpo: bytes, tipo: str):
+            self.send_response(200)
+            self.send_header("Content-Type", tipo)
+            self.send_header("Content-Length", str(len(corpo)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(corpo)
+
+        def do_GET(self):
+            rota = self._rota()
+            if rota is None:
+                return
+            if rota == "":
+                self._envia((AQUI / "janela.html").read_bytes(), "text/html; charset=utf-8")
+            elif rota == "estado":
+                self._envia(json.dumps(app.estado(), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+            elif rota == "icone.ico":
+                self._envia((AQUI / "icone.ico").read_bytes(), "image/x-icon")
+            elif rota.startswith("r/") and rota[2:] in app.ficheiros and app.ficheiros[rota[2:]].exists():
+                html = app.ficheiros[rota[2:]].read_text(encoding="utf-8").replace("</head>", ESTILO, 1)
+                self._envia(html.encode("utf-8"), "text/html; charset=utf-8")
+            else:
+                self.send_error(404)
+
+        def do_POST(self):
+            rota = self._rota()
+            if rota is None:
+                return
+            if app.pedir(rota):
+                self._envia(b"{}", "application/json")
+            else:
+                self.send_error(404)
+
+    s = ThreadingHTTPServer(("127.0.0.1", 0), Pedido)
+    s.daemon_threads = True
+    threading.Thread(target=s.serve_forever, daemon=True, name="janela").start()
+    return s, f"http://127.0.0.1:{s.server_address[1]}/{chave}/"
+
+
+def abrir_janela(url: str, perfil: Path) -> subprocess.Popen | None:
+    """Janela própria (Edge, ou Chrome se não houver). O processo só termina quando ela fecha."""
+    for var, rel in (("ProgramFiles(x86)", r"Microsoft\Edge\Application\msedge.exe"),
+                     ("ProgramFiles", r"Microsoft\Edge\Application\msedge.exe"),
+                     ("ProgramFiles", r"Google\Chrome\Application\chrome.exe")):
+        exe = Path(os.environ.get(var, r"C:\Program Files")) / rel
+        if exe.exists():
+            return subprocess.Popen([str(exe), f"--app={url}", f"--user-data-dir={perfil}", "--window-size=1180,800", "--no-first-run",
+                                     "--no-default-browser-check", "--disable-background-mode", "--disable-extensions", "--disable-sync",
+                                     "--disable-features=msEdgeSidebarV2,msHubApps,Translate"])
+    return None
+
+
+def _registo():
+    """Sem consola não há onde escrever: mensagens e erros vão para driver-dna.log."""
+    f = BASE / "driver-dna.log"
+    modo = "w" if f.exists() and f.stat().st_size > 1_000_000 else "a"
+    sys.stdout = sys.stderr = open(f, modo, encoding="utf-8", buffering=1)
+    print(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} app aberta")
+
+
+def _ja_aberta() -> bool:
+    """Duas apps a gravar duplicavam as voltas: a segunda só traz a primeira para a frente."""
+    k, u = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.windll.user32
+    k.CreateMutexW.restype = ctypes.c_void_p
+    _ja_aberta.mutex = k.CreateMutexW(None, False, "DriverDNA.App")
+    if ctypes.get_last_error() != 183:  # ERROR_ALREADY_EXISTS
+        return False
+    u.FindWindowW.restype = ctypes.c_void_p
+    h = u.FindWindowW(None, TITULO)
+    if h:
+        u.ShowWindow(ctypes.c_void_p(h), 9)  # SW_RESTORE
+        u.SetForegroundWindow(ctypes.c_void_p(h))
+    return True
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="driverdna.app")
+    p.add_argument("--dados", type=Path, default=BASE / "dados")
+    p.add_argument("--saida", type=Path, default=BASE / "relatorio")
+    a = p.parse_args(argv)
+    if _ja_aberta():
+        return 0
+    if sys.stdout is None:
+        _registo()
+    app = App(a.dados, a.saida)
+    app.lig.start()
+    s, url = servidor(app)
+    try:
+        janela = abrir_janela(url, BASE / "janela")
+        if janela is None:
+            ctypes.windll.user32.MessageBoxW(None, "Não encontrei o Edge nem o Chrome para mostrar a janela.", TITULO, 0x10)
+            return 1
+        janela.wait()
+    finally:
+        s.shutdown()
+        app.lig.terminar()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

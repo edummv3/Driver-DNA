@@ -1,0 +1,215 @@
+{
+  "id": "corvette_z06_gt3r",
+  "name": "Chevrolet Corvette Z06 GT3.R",
+  "match": [
+    "corvette z06 gt3",
+    "corvette gt3",
+    "z06 gt3"
+  ],
+  "class": "GT3",
+  "wheelbase_m": 2.718,
+  "steer_ratio": 13.6,
+  "redline_rpm": 8000,
+  "manual": {
+    "title": "iRacing - Chevrolet Corvette Z06 GT3.R User Manual (V2)",
+    "url": "https://s100.iracing.com/wp-content/uploads/2024/06/Chevrolet-Corvette-Z06-GT3_manual_V2.pdf"
+  },
+  "notes": [
+    "Motor central: roda mais facilmente do que os GT3 de motor dianteiro e a traseira pode soltar-se em curvas lentas.",
+    "O manual diz que o Corvette funciona melhor com pouco rake (diferença entre altura traseira e dianteira) (p. 17).",
+    "Ao mudar molas, o iRacing ajusta sozinho o apoio da mola para manter a folga do batente e a altura ao solo (p. 16 e 18).",
+    "Na garagem do jogo (20/12/2026) a cambagem dianteira -4,0° e a convergência traseira +1,5 mm aparecem com aviso amarelo do jogo. O significado do aviso ainda não está confirmado: não é tratado como limite."
+  ],
+  "params": {
+    "arb_f": {
+      "min": 0,
+      "max": 6,
+      "step": 1,
+      "stiffer": "down",
+      "src": "p. 14: lâminas 0 a 6, 6 é a mais macia; mais rígida = mais subviragem"
+    },
+    "arb_r": {
+      "min": 0,
+      "max": 6,
+      "step": 1,
+      "stiffer": "down",
+      "src": "p. 18: lâminas 0 a 6, 6 é a mais macia; mais rígida = mais sobreviragem"
+    },
+    "abs": {
+      "min": 0,
+      "max": 11,
+      "step": 1,
+      "dry": [
+        1,
+        6
+      ],
+      "wet": [
+        7,
+        11
+      ],
+      "src": "p. 15: 0 desliga, 1 menos intervenção, 11 mais; 1-6 seco, 7-11 chuva"
+    },
+    "tc": {
+      "min": 0,
+      "max": 11,
+      "step": 1,
+      "dry": [
+        1,
+        6
+      ],
+      "wet": [
+        7,
+        11
+      ],
+      "src": "p. 15: 0 desliga, 1 menos intervenção, 11 mais; 1-6 seco, 7-11 chuva"
+    },
+    "lsc_f": {
+      "min": 0,
+      "max": 30,
+      "step": 1,
+      "more_damping": "down",
+      "src": "p. 20: parafuso de purga, 0 cliques = máximo amortecimento, 30 = mínimo"
+    },
+    "lsc_r": {
+      "min": 0,
+      "max": 30,
+      "step": 1,
+      "more_damping": "down",
+      "src": "p. 20"
+    },
+    "lsr_f": {
+      "min": 0,
+      "max": 30,
+      "step": 1,
+      "more_damping": "down",
+      "src": "p. 20"
+    },
+    "lsr_r": {
+      "min": 0,
+      "max": 30,
+      "step": 1,
+      "more_damping": "down",
+      "src": "p. 20"
+    },
+    "hsc_f": {
+      "min": 0,
+      "max": 22,
+      "step": 1,
+      "more_damping": "down",
+      "src": "p. 20: 0 = máximo amortecimento, 22 = mínimo"
+    },
+    "hsc_r": {
+      "min": 0,
+      "max": 22,
+      "step": 1,
+      "more_damping": "down",
+      "src": "p. 20"
+    },
+    "hsr_f": {
+      "min": 0,
+      "max": 22,
+      "step": 1,
+      "more_damping": "down",
+      "src": "p. 20"
+    },
+    "hsr_r": {
+      "min": 0,
+      "max": 22,
+      "step": 1,
+      "more_damping": "down",
+      "src": "p. 20"
+    },
+    "gear_stack": {
+      "options": [
+        "IMSA",
+        "FIA",
+        "Daytona",
+        "Le Mans"
+      ],
+      "src": "p. 19: IMSA para pistas lentas de muito apoio, FIA mais rápidas, Daytona e Le Mans de pouco apoio; Le Mans tem a maior velocidade máxima"
+    },
+    "pads": {
+      "options": [
+        "Low",
+        "Medium",
+        "High"
+      ],
+      "src": "p. 14: Low = menos atrito e mais modulação, High = mais atrito e menos modulação"
+    },
+    "tyre_type": {
+      "options": [
+        "Dry",
+        "Wet"
+      ],
+      "src": "p. 12"
+    }
+  },
+  "targets": {
+    "cross_weight_pct": {
+      "value": 50.0,
+      "src": "p. 15: 50,0% é em geral o ideal em circuitos (não ovais)"
+    },
+    "max_downforce": {
+      "wing": 9.5,
+      "front_rh_mm": 30.0,
+      "rear_rh_mm": 42.0,
+      "tol_mm": 2.0,
+      "src": "Garagem do iRacing (ecrã Pneus/Aerodinâmica, versão atual, visto a 20/12/2026): carga máxima com altura dianteira 28-32 mm e traseira 40-44 mm (o manual V2 de 2024 dizia 37,5/57,5 mm; vale o jogo)"
+    },
+    "min_drag": {
+      "wing": 0.5,
+      "front_rh_mm": 25.0,
+      "rear_rh_mm": 20.0,
+      "tol_mm": 2.0,
+      "src": "Garagem do iRacing (ecrã Pneus/Aerodinâmica, versão atual, visto a 20/12/2026): arrasto mínimo com altura dianteira 23-27 mm e traseira 18-22 mm (o manual dizia 17,5/17,5 mm)"
+    },
+    "wing_equivalence": {
+      "front_rh_mm_per_wing": -1.5,
+      "rear_rh_mm_per_wing": 5.0,
+      "src": "Garagem do iRacing (ecrã Pneus/Aerodinâmica, versão atual, visto a 20/12/2026): asa +1 grau equilibra-se baixando a frente 1,5 mm OU subindo a traseira 5,0 mm (o manual dizia 4,0 mm)"
+    },
+    "downforce_by_top_speed_kmh": [
+      {
+        "max": 250,
+        "level": "Muito apoio (High Downforce)"
+      },
+      {
+        "max": 270,
+        "level": "Apoio médio (Medium)"
+      },
+      {
+        "max": 999,
+        "level": "Pouco apoio (Low a Minimum)"
+      }
+    ],
+    "downforce_src": "p. 22: velocidade máxima abaixo de 250 km/h = muito apoio; 250 a 270 = médio; acima de 270 = pouco"
+  },
+  "garage_seen": {
+    "date": "2026-12-20",
+    "units": "métricas (N/mm, kPa, mm, Nm)",
+    "values": {
+      "pressão de início": "159 kPa (as 4)",
+      "mola dianteira": "120 N/mm",
+      "mola traseira": "325 N/mm",
+      "cambagem dianteira": "-4.0° (aviso amarelo)",
+      "cambagem traseira": "-3.3°",
+      "convergência dianteira total": "-3.0 mm",
+      "convergência traseira": "+1.5 mm (aviso amarelo)",
+      "barra dianteira": "5",
+      "barra traseira": "2",
+      "repartição": "56.0%",
+      "relação do pedal": "4.67",
+      "ABS": "3",
+      "TC": "3",
+      "pastilhas": "Fricção média",
+      "caixa": "FIA",
+      "discos de fricção": "8",
+      "pré-carga": "120 Nm",
+      "asa": "9.5°",
+      "peso cruzado": "50.0%",
+      "combustível": "52.0 L",
+      "folga do batente": "16 mm frente, 41 mm trás",
+      "altura estática": "50.9 mm frente, 58.0 mm trás"
+    }
+  }
+}
