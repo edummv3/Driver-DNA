@@ -62,6 +62,15 @@ section.relatorio[hidden]{display:none}
 iframe{flex:1;border:0;width:100%;background:var(--pista)}
 .vazio{padding:72px 48px;max-width:760px}
 .vazio .linha{margin-top:26px}
+.antes{margin-top:40px;max-width:720px;border-left:5px solid var(--amarelo);background:var(--painel);border-radius:0 10px 10px 0;padding:18px 24px}
+.antes h2{margin:0 0 10px;font-size:21px;font-weight:600}
+.antes ul{margin:0 0 10px;padding:0;list-style:none}
+.antes li{padding:8px 0;border-top:1px solid var(--risco)}
+.antes li:first-child{border-top:0}
+.antes li b{font-size:19px;font-weight:600}
+.antes li .v{font-variant-numeric:tabular-nums;color:var(--amarelo);margin-left:10px;white-space:nowrap}
+.antes li p{font-size:15px;margin-top:3px}
+.antes li.aviso b{color:var(--ambar)}
 [hidden]{display:none!important}
 @media (max-width:820px){body{grid-template-columns:150px 1fr}section{padding:28px 24px}.conta b{font-size:104px}.luzes{gap:7px}.vazio{padding:40px 24px}}
 </style>
@@ -81,6 +90,11 @@ iframe{flex:1;border:0;width:100%;background:var(--pista)}
     <div class="linha"><button class="acao" id="gravar"></button><p id="gravTxt" class="calmo" role="status"></p></div>
     <ul class="voltas" id="voltas"></ul>
     <p class="nota calmo" id="nota"></p>
+    <div class="antes" id="antes" hidden>
+      <h2>Antes de saíres para a pista</h2>
+      <ul id="antesL"></ul>
+      <p class="calmo" id="antesT"></p>
+    </div>
   </section>
 
   <section id="setup" class="relatorio" data-tipo="setup" hidden></section>
@@ -139,7 +153,24 @@ function pista() {
       s.textContent = v.limpa ? "Limpa" : (MOTIVO[v.motivo] || "Não conta: saída de pista, incidente ou boxes"); li.append(t, s); return li;
     }));
   }
+  antes();
   txt($("#nota"), !E.total ? "" : `${E.carro}, ${E.pista}. ${E.total} voltas guardadas.` + (E.com_setup ? "" : " São de antes de a app guardar o setup, por isso só contam para a condução."));
+}
+
+function antes() {
+  const a = E.arranque || {}, box = $("#antes"), mud = a.mudancas || [], av = a.avisos || [];
+  box.hidden = !a.pista || (!mud.length && !av.length && !a.tempo);
+  const chave = JSON.stringify(a);
+  if (box.dataset.k === chave) return;
+  box.dataset.k = chave;
+  const itens = mud.map(m => {
+    const li = document.createElement("li"), b = document.createElement("b"), v = document.createElement("span"), p = document.createElement("p");
+    b.textContent = m.titulo; v.className = "v"; v.textContent = `${m.de} → ${m.para}`; p.className = "calmo"; p.textContent = m.porque;
+    li.append(b, v, p); return li;
+  }).concat(av.map(t => { const li = document.createElement("li"), b = document.createElement("b"); li.className = "aviso"; b.textContent = t; li.append(b); return li; }));
+  if (!itens.length) { const li = document.createElement("li"); li.textContent = "Nada a mudar já: o setup está de acordo com a referência e com o tempo que faz."; itens.push(li); }
+  $("#antesL").replaceChildren(...itens);
+  txt($("#antesT"), [a.tempo, a.fonte ? `Fonte: ${a.fonte}.` : ""].filter(Boolean).join(" "));
 }
 
 function relatorio(s) {

@@ -733,6 +733,8 @@ def _vs_others(res):
 
 def _wing_next(res):
     """Se o carro perde nas retas por arrasto, a mudança a seguir é asa -1 (com valor válido)."""
+    if any(m.get("id") == "asa" for m in (res.get("arranque") or {}).get("mudancas", [])):
+        return None
     cmp = res.get("straight") or {}
     if not cmp.get("available"):
         return None
@@ -796,6 +798,42 @@ def _driving(res, adv):
             "".join(f"<div class='habit'><span class='warn'>▲</span> {_e(t)}</div>" for t in tips) + "</div>")
 
 
+def _arranque_card(res):
+    """Antes de saíres: mudanças a fazer já, pela referência da pista e pelas condições."""
+    from .arranque import texto_tempo
+
+    pl = res.get("arranque") or {}
+    mud, avisos = pl.get("mudancas", []), pl.get("avisos", [])
+    ref = pl.get("ref")
+    if not mud and not avisos and not ref:
+        return ""
+    h = ["<div class='do' style='border-color:#6b5520;background:linear-gradient(135deg,#2a230f,#1d1d1d 75%)'>"
+         "<div class='eyebrow' style='color:#fbb315'>Antes de saíres para a pista</div>"]
+    if mud:
+        h.append(f"<h2>Muda já {'isto' if len(mud) == 1 else f'estas {len(mud)} coisas'}</h2>")
+        for m in mud:
+            warn = ""
+            if m.get("nota") in ("por confirmar", "provável"):
+                warn = "<div class='how warn'>O valor final é o que o jogo mostrar: ainda não confirmei o salto deste parâmetro.</div>"
+            h.append(f"<div class='move'><div class='what'><b>{_e(m['titulo'])}</b>"
+                     f"<span class='from-to'>{_e(m['de'])}<i>→</i>{_e(m['para'])}</span></div>"
+                     f"<div class='how'>{_e(m['param'])}</div>{warn}"
+                     f"<p class='feel' style='margin-top:6px'>{_e(m['porque'])} {_e(m.get('depois', ''))}</p></div>")
+        h.append("<p class='feel'>Estas mudanças tratam de coisas diferentes (velocidade de ponta, pneus), por isso podem ir juntas. "
+                 "A app mede o resultado no stint seguinte.</p>")
+    else:
+        h.append("<h2>Nada a mudar antes de saíres</h2>")
+    for a in avisos:
+        h.append(f"<p class='reason'><span class='warn'>▲</span> {_e(a['txt'])}</p>")
+    tt = texto_tempo(pl)
+    if tt:
+        h.append(f"<p class='feel' style='margin-top:10px'>{_e(tt)}</p>")
+    if ref:
+        h.append(f"<p class='feel'>Fonte: {_e(ref.get('fonte', ''))} ({_e(ref.get('data', ''))}).</p>")
+    h.append("</div>")
+    return "".join(h)
+
+
 def _simple_section(res, sid, hidden):
     last, adv = res["last"], res["advice"]
     laps = sorted(l.lap_time for l in last.laps if l.meta.get("valid", True))
@@ -809,9 +847,17 @@ def _simple_section(res, sid, hidden):
          + "".join(f"<span class='chip'>{_e(x)}</span>" for x in chips) + "</div>"]
     for w in last.diag.warnings:
         h.append(f"<div class='card small'><span class='warn'>▲</span> {_e(w)}</div>")
+    h.append(_arranque_card(res))
     h.append(_verdict_box(res, adv))
-    h.append(_do_card(res, adv))
-    h.append(_trust(res, adv))
+    if any(m.get("id") == "asa" for m in (res.get("arranque") or {}).get("mudancas", [])):
+        # Mudar a asa muda o equilíbrio: afinar o equilíbrio agora seria afinar um carro que já não existe.
+        m = adv.get("main")
+        nxt = f" Se depois a app ainda vir o mesmo problema, a seguinte é: <b>{_e(m.title)}</b>." if m else ""
+        h.append("<div class='verdict v-none'><b>O equilíbrio fica para depois da asa.</b>"
+                 f"<div class='small'>Menos asa muda o comportamento do carro. Faz um stint com as mudanças de cima e a app volta a medir.{nxt}</div></div>")
+    else:
+        h.append(_do_card(res, adv))
+        h.append(_trust(res, adv))
     h.append(_vs_others(res))
     h.append(_carmap(last.diag))
     h.append(_driving(res, adv))

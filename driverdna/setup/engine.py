@@ -95,9 +95,12 @@ def run(laps, root: Path) -> list[dict]:
             valid = [l for l in last.laps if l.meta.get("valid", True)]
             straight = compare(valid, last.laps[0].meta.get("track_length", 0), car)
             adv["checks"] = straight_advice(straight, latest_setup, table, last.diag) + adv["checks"]
+        from .arranque import plano
+
+        arranque = plano(car, track, last.cond if last else {}, latest_setup, table)
         results.append({"car": car, "track": track, "spec": table.spec, "table": table, "stints": stints,
                         "last": last, "advice": adv, "history": history, "params": latest_setup,
-                        "straight": straight})
+                        "straight": straight, "arranque": arranque})
     return results
 
 
