@@ -136,6 +136,54 @@ class Comparacao(unittest.TestCase):
             self.assertNotIn("revert", ev)
 
 
+class Incongruencias(unittest.TestCase):
+    """Erros vistos nas voltas reais de 20/12/2026."""
+
+    def test_chicane_nao_e_a_traseira_a_fugir(self):
+        import numpy as np
+        from types import SimpleNamespace as NS
+        from driverdna.setup.diagnose import SteerModel, analyse_stint
+        from driverdna.storage import Lap
+
+        def volta(avanco, n):
+            t = np.arange(0, 40, 1 / 60)
+            yaw = np.where((t > 10) & (t < 12), 0.5, 0.0) + np.where((t >= 12) & (t < 14), -0.5, 0.0)
+            yaw = np.convolve(yaw, np.ones(30) / 30, mode="same")
+            v = np.full_like(t, 25.0)
+            st = np.interp(t + avanco, t, 2.718 * yaw / v)  # o volante vai à frente do carro
+            z = np.zeros_like(t)
+            return Lap(meta={"valid": True, "lap_index": n, "lap_time": 40.0, "track": "X", "track_length": 1000}, data={
+                "t": t, "dist": t * 25, "speed": v, "yaw_rate": yaw, "steer": st, "brake": z, "throttle": z + 0.6, "vlat": z, "vlong": v,
+                "gear": z + 3, "rpm": z + 6000})
+
+        d = analyse_stint([volta(0.15, n) for n in range(3, 9)], L=2.718, steer=SteerModel(1.0, 0.0, 0.0, 1.0, 999))
+        self.assertEqual(d.os_rate[("saida", "lenta")], 0.0)
+
+    def test_pneus_frios_ficam_sempre_de_fora(self):
+        from types import SimpleNamespace as NS
+        from driverdna.setup.advisor import _lap_stats
+        laps = [NS(meta={"valid": i != 4, "lap_index": i}, lap_time=t) for i, t in enumerate([112, 111, 100.0, 120, 100.2, 100.1], 1)]
+        st = _lap_stats(laps)
+        self.assertEqual(st["n"], 3)
+        self.assertAlmostEqual(st["med"], 100.1)
+
+    def test_para_de_insistir_sem_efeito(self):
+        from driverdna.setup.advisor import insistencia
+        with tempfile.TemporaryDirectory() as tmp:
+            t = SetupTable(Path(tmp), CAR)
+            a = {"changes": [("arb_f", "5", "6")], "verdict": "inconclusivo"}
+            b = {"changes": [("arb_r", "2", "1")], "verdict": "inconclusivo"}
+            self.assertEqual(insistencia([a, b], t), (2, -1))
+            self.assertEqual(insistencia([a, dict(b, verdict="melhorou")], t)[0], 0)
+            self.assertEqual(insistencia([a, {"changes": [("arb_r", "1", "2")], "verdict": "inconclusivo"}], t), (1, 1))
+
+    def test_os_dois_relatorios_dao_o_mesmo_nome(self):
+        from driverdna.pistas import nome
+        self.assertEqual(nome("Autodromo Nazionale Monza", 5750.8, 2154), "Roggia")
+        self.assertEqual(nome("Autodromo Nazionale Monza", 5750.8, 2849), nome("Autodromo Nazionale Monza", 5750.8, 2853))
+        self.assertEqual(nome("Outra", 5750.8, 2154), "")
+
+
 class Conditions(unittest.TestCase):
     def test_test_not_trusted_when_track_temp_changes(self):
         from driverdna.setup.engine import _conditions_check

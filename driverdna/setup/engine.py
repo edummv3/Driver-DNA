@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .advisor import advise, evaluate
-from .diagnose import analyse_stint, fit_steer
+from .diagnose import analyse_stint, centros, fit_steer
 from .params import from_raw_dict
 from .table import SetupTable
 
@@ -72,9 +72,10 @@ def run(laps, root: Path) -> list[dict]:
         max_rpm = table.spec.get("redline_rpm") or stints[-1].laps[0].meta.get("max_rpm", 0)
         validas = [l for st in stints for l in st.laps if l.meta.get("valid", True)]
         steer = fit_steer(validas, L, table.spec.get("steer_ratio")) if len(validas) >= 3 else None
+        curvas = centros(validas) if len(validas) >= 3 else None
         for st in stints:
             table.observe(st.params)
-            st.diag = analyse_stint(st.laps, L=L, max_rpm=max_rpm, steer=steer)
+            st.diag = analyse_stint(st.laps, L=L, max_rpm=max_rpm, steer=steer, centres=curvas)
         history = []
         for a, b in zip(stints, stints[1:]):
             ev = evaluate({"params": a.params, "laps": a.laps, "diag": a.diag},

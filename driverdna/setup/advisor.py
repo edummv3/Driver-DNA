@@ -27,7 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .diagnose import CLASSES, PHASES, PHASE_PT, THR, Diagnosis, Symptom
+from .diagnose import CLASSES, PHASES, PHASE_PT, THR, Diagnosis, Symptom, voltas_usadas
 from .params import CORNER_PT, Param, diff, parse_value
 from .table import SetupTable, clicks_for_amount
 
@@ -452,15 +452,15 @@ def driver_tips(diag: Diagnosis) -> list[dict]:
     tips = []
     for s in diag.symptoms:
         if s.driver_share >= 0.5:
-            c = ", ".join(str(x) for x in s.corners[:6])
-            tips.append({"txt": f"{s.label} (curvas {c}): acompanha a tua condução de volta para volta. Parece que {s.driver_cause}. Corrige isto primeiro; só depois vale a pena mexer no setup.",
+            c = diag.onde(s.corners)
+            tips.append({"txt": f"{s.label} ({c}): acompanha a tua condução de volta para volta. Parece que {s.driver_cause}. Corrige isto primeiro; só depois vale a pena mexer no setup.",
                          "share": s.driver_share, "corr": s.corr})
     b = diag.braking
     if math.isfinite(b.get("peak_median", math.nan)) and b["peak_median"] < 0.7 and (not math.isfinite(b.get("abs_median", math.nan)) or b["abs_median"] < 0.1):
         tips.append({"txt": f"Usas em média {b['peak_median'] * 100:.0f}% do pedal no pico da travagem e o ABS quase não entra. Ou travas pouco ou o pedal não chega a 100% na calibração. Se o pedal estiver bem calibrado, a relação do pedal (Brake pedal ratio) mais alta pede menos força para a mesma travagem (manual p. 14).",
                      "share": 1.0})
     if b.get("abs_heavy"):
-        tips.append({"txt": f"Nas curvas {', '.join(map(str, b['abs_heavy'][:6]))} o ABS trabalha em mais de metade da travagem. Alivia um pouco o pedal no fim da travagem: o ABS sempre ativo alonga a travagem e tira capacidade de virar.", "share": 0.7})
+        tips.append({"txt": f"Nestas curvas: {diag.onde(b['abs_heavy'])}, o ABS trabalha em mais de metade da travagem. Alivia um pouco o pedal no fim da travagem: o ABS sempre ativo alonga a travagem e tira capacidade de virar.", "share": 0.7})
     return tips
 
 
@@ -470,16 +470,14 @@ def driver_tips(diag: Diagnosis) -> list[dict]:
 
 
 def _lap_stats(laps):
-    ts = sorted(l.lap_time for l in laps if l.meta.get("valid", True))
-    if len(ts) >= 7:
-        ts = sorted(l.lap_time for l in sorted(laps, key=lambda l: l.meta.get("lap_index", 0))[2:] if l.meta.get("valid", True))
+    """Tempo típico (mediana) das mesmas voltas que o diagnóstico usa."""
+    ts = sorted(l.lap_time for l in voltas_usadas(laps))
     if len(ts) < 3:
         return None
     arr = np.array(ts)
-    best_half = arr[: max(3, len(arr) // 2)]
-    med = float(np.median(best_half))
+    med = float(np.median(arr))
     mad = float(np.median(np.abs(arr - np.median(arr)))) * 1.4826
-    return {"n": len(arr), "best": float(arr.min()), "med": med, "se": max(mad, 0.05) / math.sqrt(len(best_half))}
+    return {"n": len(arr), "best": float(arr.min()), "med": med, "se": 1.25 * max(mad, 0.05) / math.sqrt(len(arr))}
 
 
 def _zona(da, db, ph, cl):
@@ -551,6 +549,36 @@ def evaluate(before: dict, after: dict) -> dict:
     return res
 
 
+def _sentido(changes, table: SetupTable) -> int:
+    """+1 se as mudanças prendem a traseira, -1 se soltam a traseira para a frente virar mais, 0 se não se sabe."""
+    total = 0.0
+    for pid, a, b in changes:
+        va, vb = (parse_value(x).num if x else None for x in (a, b))
+        if va is None or vb is None or va == vb:
+            continue
+        for r in R:
+            if pid not in [f"{r.base}_{l}" if l else r.base for l in r.locs]:
+                continue
+            if _click_sign(r, table.spec, r.base, pid) == (1 if vb > va else -1):
+                total += sum(r.eff.values()) * PROFILE[r.profile]["media"]
+                break
+    return int(np.sign(total)) if abs(total) > 0.1 else 0
+
+
+def insistencia(history: list, table: SetupTable) -> tuple[int, int]:
+    """(quantos testes seguidos, sentido) a puxar para o mesmo lado sem efeito que se consiga medir."""
+    n, lado = 0, 0
+    for ev in reversed(history or []):
+        s = _sentido(ev["changes"], table)
+        if not s or (lado and s != lado) or ev["verdict"] != "inconclusivo":
+            break
+        n, lado = n + 1, s
+    return n, lado
+
+
+MAX_INSISTE = 2
+
+
 def advise(diag: Diagnosis, params: dict[str, Param], table: SetupTable, history: list | None = None) -> dict:
     tested = set()
     for h in history or []:
@@ -558,10 +586,16 @@ def advise(diag: Diagnosis, params: dict[str, Param], table: SetupTable, history
             head, _, tail = pid.rpartition("_")
             tested.add(head if head and tail in ("lf", "rf", "lr", "rr", "f", "r") else pid)
     sugg = rank_remedies(diag, params, table, tested)
+    n, lado = insistencia(history, table)
+    parado = None
+    if n >= MAX_INSISTE and sugg and np.sign(sum(sugg[0].remedy.eff.values())) == lado:
+        # Mais do mesmo só arrisca o outro extremo: pára e diz porquê.
+        parado, sugg = {"n": n, "lado": lado}, []
     juntas = combine(diag, sugg)
     return {
         "main": sugg[0] if sugg else None,
         "together": juntas[1:],
+        "parado": parado,
         "alternatives": [s for s in sugg[1:] if s not in juntas][:3],
         "driver": driver_tips(diag),
         "tyres": tyre_report(params, table),

@@ -188,7 +188,7 @@ def _corner_chart(diag):
         w = abs(v) * sc
         x = x0 if v >= 0 else x0 - w
         col = US_C if v > 0 else OS_C
-        lab = f"Curva {c['n']} · {c['apex_kmh']:.0f} km/h"
+        lab = f"{diag.nomes.get(c['n']) or 'Curva ' + str(c['n'])} · {c['apex_kmh']:.0f} km/h"
         parts.append(f"<g><title>Curva {c['n']} ({c['passes']} passagens): meio {_bal_txt(v)}; entrada {_bal_txt(c['entrada'])}; saída {_bal_txt(c['saida'])}</title>"
                      f"<rect x='0' y='{y - 2}' width='{W}' height='{rowh}' fill='transparent'/>"
                      f"<text x='{left - 10}' y='{y + 14}' text-anchor='end' class='tick'>{_e(lab)}</text>"
@@ -468,15 +468,6 @@ def _freq(p) -> str:
     return f"em {max(1, round(p * 100))}% das passagens"
 
 
-def _corners_txt(cs) -> str:
-    cs = list(cs)[:6]
-    if not cs:
-        return ""
-    if len(cs) == 1:
-        return f"curva {cs[0]}"
-    return "curvas " + ", ".join(map(str, cs[:-1])) + f" e {cs[-1]}"
-
-
 def _name_of(params, pid):
     return params[pid].name if pid in params else pid
 
@@ -608,6 +599,12 @@ def _junto_txt(s) -> str:
 def _do_card(res, adv):
     s = adv["main"]
     diag = res["last"].diag
+    if s is None and adv.get("parado"):
+        p = adv["parado"]
+        alvo, risco = (("a frente virar melhor", "deixar a traseira solta demais") if p["lado"] < 0 else ("prender a traseira", "pôr o carro a sair mais de frente"))
+        return ("<div class='do'><div class='eyebrow'>Faz isto agora</div><h2>Não mexas mais no setup.</h2>"
+                f"<p class='reason'>Já fizeste {p['n']} testes seguidos para {alvo} e nenhum mudou o carro ou o tempo de forma que se consiga medir. "
+                f"Insistir no mesmo sentido só arrisca {risco}.</p><p class='feel'>Fica com o setup atual. O ecrã Condução mostra onde perdes mais tempo.</p></div>")
     if s is None:
         return ("<div class='do'><div class='eyebrow'>Faz isto agora</div><h2>Não mexas no setup.</h2>"
                 "<p class='reason'>O carro está equilibrado em todas as zonas medidas. O tempo que falta está na condução (vê abaixo).</p></div>")
@@ -615,7 +612,7 @@ def _do_card(res, adv):
     t0 = s.targets[0] if s.targets else None
     reason = ""
     if t0 is not None:
-        reason = f"{_plain_symptom(t0.kind, t0.phase, t0.cls)} ({_corners_txt(t0.corners)}), {_freq(t0.consistency) or 'de forma repetida'}."
+        reason = f"{_plain_symptom(t0.kind, t0.phase, t0.cls)} ({diag.onde(t0.corners)}), {_freq(t0.consistency) or 'de forma repetida'}."
         if t0.kind == "OS" and t0.consistency < 0.5:
             reason = reason[:-1] + " — o suficiente para perderes tração e velocidade de saída."
     more = [x for x in s.targets[1:]]
@@ -653,7 +650,11 @@ def _trust(res, adv):
     if s is not None and s.targets:
         t0 = s.targets[0]
         if t0.driver_share < 0.5:
-            items.append(("✔", "É o carro, não a condução.", "Acontece também nas tuas passagens mais limpas, por isso não se resolve a conduzir."))
+            testes = [ev for ev in res["history"] if ev.get("behaviour")]
+            if len(testes) >= 2 and not any(x["better"] for ev in testes for x in ev["behaviour"]):
+                items.append(("!", "Pode não ser só o setup.", f"Nenhum dos {len(testes)} testes feitos mudou este comportamento de forma que se consiga medir. Parte pode vir da condução ou ser normal neste carro."))
+            else:
+                items.append(("✔", "Parece ser o carro.", "Acontece também nas tuas passagens mais limpas."))
     if s is not None:
         notes = {c[3] for x in (s, *adv["together"]) for c in x.changes}
         if notes <= {"manual"}:
@@ -689,12 +690,12 @@ def _carmap(diag):
                 h.append("<div class='c'>OK</div>")
     h.append("</div>")
     return ("<div class='sec'>Como o carro está agora</div><div class='card'>" + "".join(h) +
-            "<div class='small muted' style='margin-top:8px'>Curvas lentas abaixo de 120 km/h, rápidas acima de 170 km/h.</div></div>")
+            "<div class='small muted' style='margin-top:8px'>Curvas lentas abaixo de 120 km/h, rápidas acima de 170 km/h. Qualquer carro sai um pouco de frente no limite; quanto é normal neste carro ainda não está afinado.</div></div>")
 
 
 def _straight_name(row, diag):
     corner, _ = _corner_before(row["start_m"], diag)
-    return f"Reta depois da curva {corner}" if corner else f"Reta aos {row['start_m']:.0f} m"
+    return f"Reta depois de: {diag.onde([corner])}" if corner else f"Reta aos {row['start_m']:.0f} m"
 
 
 def _vs_others(res):
@@ -784,7 +785,7 @@ def _driving(res, adv):
             corner, sym = _corner_before(r["start_m"], diag)
             if sym is not None:
                 continue
-            c = f"curva {corner}" if corner else "curva antes da reta"
+            c = f"curva {corner}" + (f" ({diag.nomes[corner]})" if diag.nomes.get(corner) else "") if corner else "curva antes da reta"
             tips.append(f"Sais da {c} {abs(r['gap_exit']):.0f} km/h mais lento do que os outros e o carro está bem nessa curva. "
                         "Abre o acelerador mais cedo e usa a pista toda à saída.")
             if len(tips) >= 2:

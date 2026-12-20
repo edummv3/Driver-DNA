@@ -35,7 +35,11 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from ..pistas import nome
+
 G = 9.81
+TROCA_S = 0.4  # antes de a rotação trocar de lado, o volante já vai para a curva seguinte (chicanes)
+AQUECE = 2  # primeiras voltas de cada gravação, com os pneus ainda frios
 PHASES = ("entrada", "meio", "saida")
 CLASSES = ("lenta", "media", "rapida")
 CLASS_PT = {"lenta": "curvas lentas (<120 km/h)", "media": "curvas médias (120-170 km/h)", "rapida": "curvas rápidas (>170 km/h)"}
@@ -194,6 +198,30 @@ class Diagnosis:
     aero: dict
     corners: list  # resumo por curva
     warnings: list
+    nomes: dict = field(default_factory=dict)  # número da curva -> nome
+
+    def onde(self, cs) -> str:
+        """'na 1.ª chicane e na Roggia' em texto simples, ou os números se a pista não tiver nomes."""
+        cs = list(cs)
+        xs = list(dict.fromkeys(self.nomes.get(c) or f"curva {c}" for c in cs))[:6]
+        return xs[0] if len(xs) == 1 else (", ".join(xs[:-1]) + f" e {xs[-1]}" if xs else "")
+
+
+def voltas_usadas(laps) -> list:
+    """Voltas limpas que contam para o tempo e para o equilíbrio: sem as de aquecer pneus, se sobrarem 3."""
+    ok = sorted((l for l in laps if l.meta.get("valid", True)), key=lambda l: (l.meta.get("recorded_at", ""), l.meta.get("lap_index", 0)))
+    quentes = [l for l in ok if l.meta.get("lap_index", AQUECE + 1) > AQUECE]
+    return quentes if len(quentes) >= 3 else ok
+
+
+def centros(laps) -> list[float]:
+    """Posição das curvas (m), comum a todos os stints que se comparam."""
+    pos = []
+    for l in laps:
+        d = l.data
+        kap = _smooth(np.abs(d["yaw_rate"]) / np.maximum(d["speed"], 5), 9)
+        pos.append([float(d["dist"][i + int(np.argmax(kap[i:j + 1]))]) for i, j in _corner_segments(d)])
+    return _cluster_apexes(pos)
 
 
 def _corner_segments(d: dict, ay_thr: float = 4.0, min_s: float = 0.6):
@@ -238,7 +266,8 @@ def _cluster_apexes(apex_lists, tol=60.0):
     return [float(np.median(g)) for g in groups if len(g) >= max(2, 0.5 * n_laps)]
 
 
-def analyse_stint(laps, L: float = 2.7, max_rpm: float = 0.0, steer: SteerModel | None = None) -> Diagnosis | None:
+def analyse_stint(laps, L: float = 2.7, max_rpm: float = 0.0, steer: SteerModel | None = None,
+                  centres: list | None = None) -> Diagnosis | None:
     """laps: voltas válidas do mesmo carro, pista e setup.
 
     'steer' é o modelo da direção comum a todos os stints que se vão comparar: com uma
@@ -250,9 +279,7 @@ def analyse_stint(laps, L: float = 2.7, max_rpm: float = 0.0, steer: SteerModel 
         return None
     if len(laps) < 6:
         warnings.append(f"Só {len(laps)} voltas válidas com este setup: as conclusões são fracas. O ideal são 8 ou mais.")
-    # As 2 primeiras voltas de cada stint aquecem os pneus; ficam de fora se houver voltas suficientes.
-    if len(laps) >= 7:
-        laps = sorted(laps, key=lambda l: (l.meta.get("recorded_at", ""), l.meta.get("lap_index", 0)))[2:]
+    laps = voltas_usadas(laps)
     meta = laps[0].meta
     sm = steer if steer is not None else fit_steer(laps, L)
     if not sm.ok:
@@ -270,7 +297,7 @@ def analyse_stint(laps, L: float = 2.7, max_rpm: float = 0.0, steer: SteerModel 
             k = i + int(np.argmax(kap[i:j + 1]))
             apexes.append((float(d["dist"][k]), i, j, k))
         seg_info.append(apexes)
-    centres = _cluster_apexes([[a[0] for a in s] for s in seg_info])
+    centres = centres or _cluster_apexes([[a[0] for a in s] for s in seg_info])
 
     passes: list[Pass] = []
     for li, (lap, apexes) in enumerate(zip(laps, seg_info)):
@@ -313,11 +340,14 @@ def analyse_stint(laps, L: float = 2.7, max_rpm: float = 0.0, steer: SteerModel 
             phase = np.where((idx >= k) & (thr[idx] < 0.3), 1, phase)
             peak = np.max(np.abs(ay[idx])) or 1.0
             hi = np.abs(ay[idx]) >= 0.6 * peak
+            # Numa chicane o volante troca de lado antes do carro: isso não é a traseira a fugir.
+            troca = np.flatnonzero(np.sign(r[k:]) != np.sign(r[k]))
+            antes = t[idx] < t[k + troca[0]] - TROCA_S if len(troca) else np.ones(len(idx), bool)
             for pi, ph in enumerate(PHASES):
-                sel = (phase == pi) & hi
+                sel = (phase == pi) & hi & (antes | (pi < 2))
                 if sel.sum() >= 3:
                     p.resid[ph] = float(np.nanmean(resid[idx][sel]))
-                selp = phase == pi
+                selp = (phase == pi) & antes
                 if selp.sum() >= 3:
                     bm = float(np.max(np.abs(beta[idx][selp])))
                     p.beta_max[ph] = bm
@@ -385,7 +415,8 @@ def analyse_stint(laps, L: float = 2.7, max_rpm: float = 0.0, steer: SteerModel 
     return Diagnosis(car=meta.get("car", "?"), track=meta.get("track", "?"), laps_used=len(laps), steer=sm,
                      passes=passes, balance=balance, os_rate=os_rate, counts=counts, symptoms=symptoms, style=style,
                      braking=braking, traction=traction, kerbs=kerbs, speed=speed, aero=aero, corners=corners,
-                     warnings=warnings)
+                     warnings=warnings,
+                     nomes={c["n"]: nome(meta.get("track", ""), meta.get("track_length", 0), c["apex_m"]) for c in corners})
 
 
 def _mode(xs):

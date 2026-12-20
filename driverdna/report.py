@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .analysis import COMPETENCIAS, WHEELS, Session
+from .pistas import nome
 
 # Paleta (modo escuro): azul = melhor volta, laranja = volta típica,
 # violeta = tempo perdido (magnitude), estados sempre com ícone + texto.
@@ -28,6 +29,11 @@ def _n(x, dec=1, unit="") -> str:
     if x is None or (isinstance(x, float) and math.isnan(x)):
         return "–"
     return f"{x:.{dec}f}".replace(".", ",") + unit
+
+
+def _curva(s: Session, c) -> str:
+    n = nome(s.track, s.track_length, c.apex_dist)
+    return f"{c.number} · {n}" if n else f"Curva {c.number}"
 
 
 def _lap(t) -> str:
@@ -90,7 +96,7 @@ def loss_bars(s: Session) -> str:
     for c in cs:
         w = max(0.0, c.loss) / worst * 100
         rows.append(
-            f"<div class='bar-row' title='Curva {c.number}: {_n(c.loss, 3)} s'><span>Curva {c.number}</span>"
+            f"<div class='bar-row' title='Curva {c.number}: {_n(c.loss, 3)} s'><span>{_curva(s, c)}</span>"
             f"<span class='bar-track'><span class='bar' style='width:{w:.1f}%;background:{LOSS}'></span></span>"
             f"<span class='n'>{_n(c.loss, 3)} s</span></div>")
     return "<div class='muted small' style='margin-bottom:8px'>Tempo perdido por volta, em média</div><div class='bars'>" + "".join(rows) + "</div>"
@@ -278,7 +284,7 @@ def corner_table(s: Session) -> str:
         bp = t["brake_point"] - b["brake_point"]
         gear = f"{int(t['gear_apex'])}.ª" if t.get("gear_apex") else "–"
         rows.append(
-            f"<tr><td><b>{c.number}</b></td><td class='n'>{_n(c.loss, 3)} s</td><td class='n'>{'+' if bp > 0 else ''}{_n(bp, 0)} m</td>"
+            f"<tr><td><b>{_curva(s, c)}</b></td><td class='n'>{_n(c.loss, 3)} s</td><td class='n'>{'+' if bp > 0 else ''}{_n(bp, 0)} m</td>"
             f"<td class='n'>{sp('entry_speed')}</td><td class='n'>{sp('min_speed')}</td><td class='n'>{sp('exit_speed')}</td>"
             f"<td class='n'>{_n(t['trail'] * 100, 0)}%</td><td class='n'>{_n(t['coast'], 2)} s</td><td class='n'>{gear}</td>"
             f"<td class='n'>{rate('lock')}</td><td class='n'>{rate('spin')}</td><td class='n'>{rate('slide')}</td></tr>")
@@ -314,7 +320,7 @@ h2{font-size:20px;margin:42px 0 4px}.lead{color:var(--quiet);margin:0 0 12px}
 svg{width:100%%;height:auto;display:block}
 .map .track-bg{fill:none;stroke:#000;stroke-width:14;stroke-linejoin:round;opacity:.5}.map .track{fill:none;stroke:#4d4d4d;stroke-width:8;stroke-linejoin:round}
 .map .ring{stroke:var(--card);stroke-width:2}.map .cnum{fill:#fff;font-size:12px;font-weight:700}.map .lbl{fill:var(--quiet);font-size:12px}.map .startdot{fill:var(--ink)}
-.bars{display:flex;flex-direction:column;gap:8px}.bar-row{display:grid;grid-template-columns:64px 1fr 66px;gap:10px;align-items:center;font-size:13.5px}
+.bars{display:flex;flex-direction:column;gap:8px}.bar-row{display:grid;grid-template-columns:112px 1fr 66px;gap:10px;align-items:center;font-size:13.5px}
 .bar-track{background:var(--card2);border-radius:4px;height:12px;overflow:hidden;display:block}.bar{display:block;height:100%%;border-radius:0 4px 4px 0}
 .n{text-align:right;font-variant-numeric:tabular-nums}
 .traces{position:relative}.trace{margin-top:8px}.grid{stroke:#2a2a2a}.zero{stroke:#555}.cmark{stroke:#2e2e2e;stroke-dasharray:2 4}
@@ -385,7 +391,7 @@ def _session_html(s: Session, sid: str, hidden: bool) -> str:
     for c in top:
         tips = "".join(f"<li><span class='area'>{_e(t['area'])}</span>{_e(t['texto'])}</li>" for t in c.tips) or \
             "<li class='muted'>Sem uma causa única: a diferença está espalhada pela curva.</li>"
-        h.append(f"<div class='focus'><h3><span>Curva {c.number}</span><span class='gain'>perdes {_n(c.loss, 3)} s</span></h3>"
+        h.append(f"<div class='focus'><h3><span>{_curva(s, c)}</span><span class='gain'>perdes {_n(c.loss, 3)} s</span></h3>"
                  f"<div class='muted small'>ápex a {c.apex_dist:.0f} m da meta · tempo perdido por volta, em média</div><ul>{tips}</ul></div>")
     h.append("</div>")
 
