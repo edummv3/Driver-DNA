@@ -90,7 +90,7 @@ class Ligacao(threading.Thread):
         super().__init__(daemon=True, name="iracing")
         self.dados = Path(dados)
         self.estado = "fechado"
-        self.gravar = False
+        self.gravar = True  # grava sempre: só ficam guardadas voltas completas, por isso estar na garagem não grava nada
         self.carro = ""
         self.setup_lido = False
         self.parametros: list[tuple[str, bool]] = []
@@ -101,6 +101,8 @@ class Ligacao(threading.Thread):
         self.arranque: dict = {}  # o que mudar antes de sair para a pista (referência + condições)
         self._setup_atual = None
         self._arranque_t = float("-inf")
+        self._stints: tuple = (None, [], None)  # (carro, pista, voltas), stints, tabela: para a folha completa
+        self._a_calcular = False
         self._parar = threading.Event()
         self._escritas: list[threading.Thread] = []
         self._aprendiz = _Aprendiz(self.dados, self)
@@ -127,12 +129,46 @@ class Ligacao(threading.Thread):
             from .setup.arranque import plano, texto_tempo
 
             pl = plano(car, track, meta.get("cond") or {}, params, table)
-            self.arranque = {"pista": track, "carro": car,
-                             "mudancas": [{"titulo": m["titulo"], "de": m["de"], "para": m["para"], "porque": m["porque"]} for m in pl["mudancas"]],
+            completo = self._completo(car, track, meta.get("cond") or {}, params)
+            mud = ([{"titulo": m["nome"], "de": m["atual"], "para": m["proposto"], "porque": m["porque"]} for m in completo["mudancas"]]
+                   if completo else [{"titulo": m["titulo"], "de": m["de"], "para": m["para"], "porque": m["porque"]} for m in pl["mudancas"]])
+            self.arranque = {"pista": track, "carro": car, "completo": bool(completo), "mudancas": mud,
                              "avisos": [a["txt"] for a in pl["avisos"]], "tempo": texto_tempo(pl),
                              "fonte": (pl.get("ref") or {}).get("fonte", "")}
         except Exception:
             traceback.print_exc()
+
+    def _completo(self, car: str, track: str, cond: dict, params: dict) -> dict | None:
+        """A folha completa (setup_completo) com as voltas guardadas deste carro e pista.
+        Ler e analisar as voltas demora: faz-se noutro fio, só quando há voltas novas, para não perder telemetria."""
+        chave = (car, track, self.voltas_guardadas)
+        if self._stints[0] != chave and not self._a_calcular:
+            self._a_calcular = True
+            threading.Thread(target=self._calcula_stints, args=(chave,), daemon=True, name="folha").start()
+        if self._stints[0] != chave or self._stints[2] is None:
+            return None
+        from .setup.setup_completo import gerar
+
+        return gerar(car, track, cond, params, self._stints[2], self._stints[1])
+
+    def _calcula_stints(self, chave: tuple):
+        car, track, _ = chave
+        stints, table = [], None
+        try:
+            from .setup.diagnose import analyse_stint
+            from .setup.engine import build_stints
+            from .setup.table import SetupTable
+            from .storage import load_laps
+
+            table = SetupTable(self.dados, car)
+            stints = build_stints(load_laps(self.dados)).get((car, track), [])
+            for st in stints:
+                table.observe(st.params)
+                st.diag = analyse_stint(st.laps, L=table.spec.get("wheelbase_m", 2.7), max_rpm=table.spec.get("redline_rpm", 0))
+        except Exception:
+            traceback.print_exc()
+        self._stints, self._a_calcular = (chave, stints, table), False
+        self._arranque_t = float("-inf")  # o ciclo refaz o painel já com a folha
 
     # -- voltas ------------------------------------------------------------
     def _volta(self, meta: dict, samples: list):

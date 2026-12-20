@@ -43,6 +43,7 @@ class App:
         self.ficheiros = {"setup": self.saida / "driver-dna-setup.html", "conducao": self.saida / "driver-dna.html",
                           "exemplo": BASE / "relatorio-demo" / "driver-dna-setup.html"}
         self._trinco = threading.Lock()
+        self.parar = threading.Event()  # só o pedido 'sair' fecha a app; fechar a janela não pára a gravação
         self._vistas, self._res, self._ultima = -1, {}, 0.0
 
     def _relatorio(self, tipo: str) -> dict:
@@ -68,8 +69,8 @@ class App:
                 "ocupado": self.ocupado, "falhou": self.falhou, "relatorios": {t: self._relatorio(t) for t in COMANDOS}}
 
     def pedir(self, rota: str) -> bool:
-        if rota == "gravar":
-            self.lig.gravar = not self.lig.gravar
+        if rota == "sair":
+            self.parar.set()
         elif rota.startswith("relatorio/") and rota[10:] in COMANDOS:
             with self._trinco:
                 if self.ocupado:
@@ -182,13 +183,22 @@ def _ja_aberta() -> bool:
     if h:
         u.ShowWindow(ctypes.c_void_p(h), 9)  # SW_RESTORE
         u.SetForegroundWindow(ctypes.c_void_p(h))
+    else:  # a app está a gravar em fundo, sem janela: abre a janela dela
+        try:
+            abrir_janela(ENDERECO.read_text(encoding="utf-8").strip(), BASE / "janela")
+        except OSError:
+            pass
     return True
+
+
+ENDERECO = BASE / "janela" / "endereco.txt"  # para o atalho abrir a janela da app que já está a gravar
 
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="driverdna.app")
     p.add_argument("--dados", type=Path, default=BASE / "dados")
     p.add_argument("--saida", type=Path, default=BASE / "relatorio")
+    p.add_argument("--fundo", action="store_true", help="só grava, sem abrir a janela (arranque do Windows)")
     a = p.parse_args(argv)
     if _ja_aberta():
         return 0
@@ -198,12 +208,13 @@ def main(argv=None) -> int:
     app.lig.start()
     s, url = servidor(app)
     try:
-        janela = abrir_janela(url, BASE / "janela")
-        if janela is None:
+        ENDERECO.parent.mkdir(parents=True, exist_ok=True)
+        ENDERECO.write_text(url, encoding="utf-8")
+        if not a.fundo and abrir_janela(url, BASE / "janela") is None:
             ctypes.windll.user32.MessageBoxW(None, "Não encontrei o Edge nem o Chrome para mostrar a janela.", TITULO, 0x10)
-            return 1
-        janela.wait()
+        app.parar.wait()  # continua a gravar depois de fechares a janela
     finally:
+        ENDERECO.unlink(missing_ok=True)
         s.shutdown()
         app.lig.terminar()
     return 0

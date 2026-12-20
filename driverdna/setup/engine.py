@@ -101,14 +101,25 @@ def run(laps, root: Path) -> list[dict]:
             valid = [l for l in last.laps if l.meta.get("valid", True)]
             straight = compare(valid, last.laps[0].meta.get("track_length", 0), car)
             adv["checks"] = straight_advice(straight, latest_setup, table, last.diag) + adv["checks"]
+        completo = None
+        try:
+            from .setup_completo import gerar
+
+            completo = gerar(car, track, last.cond if last else {}, _latest_setup(root, table, stints[-1].params, sempre=True), table, stints)
+        except Exception:  # a folha completa nunca pode impedir o resto do relatório
+            import traceback
+
+            traceback.print_exc()
         results.append({"car": car, "track": track, "spec": table.spec, "table": table, "stints": stints,
                         "last": last, "advice": adv, "history": history, "params": latest_setup,
-                        "straight": straight, "arranque": arranque})
+                        "straight": straight, "arranque": arranque, "completo": completo})
     return results
 
 
-def _latest_setup(root: Path, table: SetupTable, params: dict) -> dict:
-    """Usa o último setup lido na garagem (traz as temperaturas do fim do stint), se for o mesmo setup."""
+def _latest_setup(root: Path, table: SetupTable, params: dict, sempre: bool = False) -> dict:
+    """Usa o último setup lido na garagem (traz as temperaturas do fim do stint), se for o mesmo setup.
+
+    Com sempre=True devolve o último setup da garagem mesmo que seja outro (é o que está no carro agora)."""
     p = Path(root) / "setup" / table.spec["id"] / "ultimo_setup.json"
     if not p.exists():
         return params
@@ -117,6 +128,8 @@ def _latest_setup(root: Path, table: SetupTable, params: dict) -> dict:
     except ValueError:
         return params
     latest = from_raw_dict(raw.get("setup", {}), raw.get("paths"))
+    if sempre and latest:
+        return latest
     same = all(latest.get(pid) and latest[pid].value.raw == q.value.raw for pid, q in params.items() if q.adjustable)
     if not same:
         return params

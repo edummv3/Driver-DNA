@@ -71,6 +71,7 @@ iframe{flex:1;border:0;width:100%;background:var(--pista)}
 .antes li .v{font-variant-numeric:tabular-nums;color:var(--amarelo);margin-left:10px;white-space:nowrap}
 .antes li p{font-size:15px;margin-top:3px}
 .antes li.aviso b{color:var(--ambar)}
+.grava{margin-top:22px;font-size:15px}.grava.on{color:var(--verde)}
 [hidden]{display:none!important}
 @media (max-width:820px){body{grid-template-columns:150px 1fr}section{padding:28px 24px}.conta b{font-size:104px}.luzes{gap:7px}.vazio{padding:40px 24px}}
 </style>
@@ -87,9 +88,9 @@ iframe{flex:1;border:0;width:100%;background:var(--pista)}
   <section id="pista">
     <div class="luzes" id="luzes" aria-hidden="true"></div>
     <div class="conta"><b id="n">0</b><span id="nTxt"></span></div>
-    <div class="linha"><button class="acao" id="gravar"></button><p id="gravTxt" class="calmo" role="status"></p></div>
+    <p id="gravTxt" class="calmo grava" role="status"></p>
     <div class="antes" id="antes" hidden>
-      <h2>Antes de saíres para a pista</h2>
+      <h2 id="antesH">Antes de saíres para a pista</h2>
       <ul id="antesL"></ul>
       <p class="calmo" id="antesT"></p>
     </div>
@@ -124,7 +125,6 @@ function vai(q) {
   mostra();
 }
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => vai(b.dataset.ir));
-$("#gravar").onclick = () => pede("gravar");
 
 function mostra() {
   if (!E) return;
@@ -139,9 +139,8 @@ function pista() {
   [...$("#luzes").children].forEach((l, i) => { l.className = i < n ? "on" : ""; l.style.setProperty("--c", pronto ? "var(--azul)" : cor(i)); });
   txt($("#n"), String(n));
   txt($("#nTxt"), pronto ? "voltas limpas. Já podes ver o que mudar no setup" : `de ${ALVO} voltas limpas com o mesmo setup`);
-  const b = $("#gravar");
-  txt(b, E.gravar ? "Parar de gravar" : "Começar a gravar"); b.classList.toggle("parar", E.gravar);
-  txt($("#gravTxt"), E.erro || (!E.gravar ? "" : E.estado === "ligado" ? "A gravar. A contagem começa quando passares na meta." : "Pronto. Começa a gravar quando entrares em pista."));
+  txt($("#gravTxt"), E.erro || (E.estado === "ligado" ? "● A gravar sozinho. Cada volta completa fica guardada." : "Grava sozinho quando entrares em pista."));
+  $("#gravTxt").classList.toggle("on", E.estado === "ligado");
   $("#gravTxt").classList.toggle("erro", !!E.erro);
   const MOTIVO = {incidente: "Não conta: tiveste um incidente", boxes: "Não conta: passaste pelas boxes", fora: "Não conta: muito tempo fora de pista"};
   const ul = $("#voltas"), chave = JSON.stringify(E.ultimas);
@@ -170,7 +169,9 @@ function antes() {
   }).concat(av.map(t => { const li = document.createElement("li"), b = document.createElement("b"); li.className = "aviso"; b.textContent = t; li.append(b); return li; }));
   if (!itens.length) { const li = document.createElement("li"); li.textContent = "Nada a mudar já: o setup está de acordo com a referência e com o tempo que faz."; itens.push(li); }
   $("#antesL").replaceChildren(...itens);
-  txt($("#antesT"), [a.tempo, a.fonte ? `Fonte: ${a.fonte}.` : ""].filter(Boolean).join(" "));
+  txt($("#antesH"), a.completo ? (mud.length > 1 ? `Setup completo para hoje: muda estas ${mud.length} coisas de uma vez` : "Setup completo para hoje") : "Antes de saíres para a pista");
+  txt($("#antesT"), [a.completo ? "A folha inteira, com o porquê de cada valor e o que fazer depois de 5 voltas, está no ecrã Setup." : "",
+                     a.tempo, a.fonte ? `Fonte: ${a.fonte}.` : ""].filter(Boolean).join(" "));
 }
 
 function relatorio(s) {
@@ -195,7 +196,6 @@ async function atualiza() {
   try { E = await (await fetch("estado")).json(); perdidos = 0; mostra(); }
   catch { if (++perdidos > 5) { $("#lig").dataset.e = ""; txt($("#lig span"), "A app parou. Fecha e abre outra vez."); } }
 }
-addEventListener("beforeunload", e => { if (E && E.gravar && E.estado === "ligado") e.preventDefault(); });
 addEventListener("contextmenu", e => e.preventDefault());
 vai(["pista", "setup", "conducao"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "pista");
 atualiza(); setInterval(atualiza, 500);

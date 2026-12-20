@@ -6,7 +6,7 @@ Os limiares das competências são provisórios e vão ser afinados com voltas r
 
 ## A app (a forma mais simples)
 
-Duplo clique no atalho **Driver DNA** do ambiente de trabalho. Tudo está na mesma janela: grava as voltas e mostra os dois relatórios. Não é preciso calibrar nada: a app aprende os saltos sozinha quando mudas um parâmetro de cada vez. Os ficheiros `.bat` descritos abaixo continuam a funcionar, mas não são precisos. Não uses a app e o `gravar.bat` ao mesmo tempo: as voltas ficavam gravadas a dobrar. Se algo falhar, os pormenores ficam em `driver-dna.log`.
+Duplo clique no atalho **Driver DNA** do ambiente de trabalho. Tudo está na mesma janela e a app **grava sozinha**: sempre que estás em pista, cada volta completa fica guardada, sem botão. Fechar a janela não pára a gravação, e a app arranca sozinha com o Windows (atalho em `shell:startup`; apaga-o para deixar de arrancar). O atalho do ambiente de trabalho volta a abrir a janela. Não é preciso calibrar nada: a app aprende os saltos sozinha quando mudas um parâmetro de cada vez. Os ficheiros `.bat` descritos abaixo continuam a funcionar, mas não são precisos. Não uses a app e o `gravar.bat` ao mesmo tempo: as voltas ficavam gravadas a dobrar. Se algo falhar, os pormenores ficam em `driver-dna.log`.
 
 ## 1. Instalar (uma vez)
 

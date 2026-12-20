@@ -55,6 +55,7 @@ class LigacaoTest(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.ir = IRacingFalso()
         self.lig = Ligacao(self.root, self.ir)
+        self.lig.gravar = False
 
     def tearDown(self):
         self.lig.terminar()
@@ -135,9 +136,12 @@ class JanelaTest(unittest.TestCase):
             try:
                 self.assertIn(b"Driver DNA", urllib.request.urlopen(url).read())
                 e = json.load(urllib.request.urlopen(url + "estado"))
-                self.assertEqual((e["total"], e["gravar"], e["relatorios"]["setup"]), (0, False, {"existe": False}))
-                urllib.request.urlopen(urllib.request.Request(url + "gravar", method="POST")).read()
-                self.assertTrue(app.lig.gravar)
+                self.assertEqual((e["total"], e["gravar"], e["relatorios"]["setup"]), (0, True, {"existe": False}))  # grava sem botão
+                with self.assertRaises(urllib.error.HTTPError):
+                    urllib.request.urlopen(urllib.request.Request(url + "gravar", method="POST"))
+                self.assertFalse(app.parar.is_set())
+                urllib.request.urlopen(urllib.request.Request(url + "sair", method="POST")).read()
+                self.assertTrue(app.parar.is_set())
                 for mau in (url.rsplit("/", 2)[0] + "/outra-chave/estado", url + "r/../../dados"):  # só com a chave, só os relatórios
                     with self.assertRaises(urllib.error.HTTPError):
                         urllib.request.urlopen(mau)
