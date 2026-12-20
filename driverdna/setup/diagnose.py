@@ -39,8 +39,7 @@ from ..pistas import nome
 
 G = 9.81
 TROCA_S = 0.4  # antes de a rotação trocar de lado, o volante já vai para a curva seguinte (chicanes)
-AQUECE = 4  # volta de saída + 3 lançadas: os pneus GT3 (modelo 2025) só chegam ao pico à 4.ª-5.ª volta lançada (Coach Dave)
-AQUECE_ANTIGO = 2  # gravações antigas sem 'volta_stint': só se sabe a ordem desde que o gravador abriu
+AQUECE = 2  # primeiras voltas de cada saída das boxes, com os pneus ainda frios (decisão do Eduardo, 20/12/2026)
 PHASES = ("entrada", "meio", "saida")
 CLASSES = ("lenta", "media", "rapida")
 CLASS_PT = {"lenta": "curvas lentas (<120 km/h)", "media": "curvas médias (120-170 km/h)", "rapida": "curvas rápidas (>170 km/h)"}
@@ -213,8 +212,7 @@ def voltas_usadas(laps) -> list:
     """Voltas limpas que contam para o tempo e para o equilíbrio: sem as de aquecer pneus, se sobrarem 3."""
     ok = sorted((l for l in laps if l.meta.get("valid", True)), key=lambda l: (l.meta.get("recorded_at", ""), l.meta.get("lap_index", 0)))
     # 'volta_stint' conta desde a saída das boxes; as voltas antigas só têm 'lap_index' (desde que o gravador abriu)
-    quentes = [l for l in ok if (l.meta["volta_stint"] > AQUECE if "volta_stint" in l.meta
-                                 else l.meta.get("lap_index", AQUECE_ANTIGO + 1) > AQUECE_ANTIGO)]
+    quentes = [l for l in ok if l.meta.get("volta_stint", l.meta.get("lap_index", AQUECE + 1)) > AQUECE]
     return quentes if len(quentes) >= 3 else ok
 
 
