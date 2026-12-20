@@ -79,6 +79,14 @@ class LigacaoTest(unittest.TestCase):
         self.assertEqual([n for n, ok in self.lig.parametros if ok], ["Repartição de travagem"])
         self.assertEqual(resumo(self.root)["total"], 0)  # sem carregar em gravar não guarda voltas
 
+    def test_diz_o_que_mudar_antes_de_sair(self):
+        meta = self.ir.meta
+        self.ir.meta = lambda: dict(meta(), track="Autodromo Nazionale Monza", cond={"track_c": 40.0, "air_c": 25.0})
+        self.lig.start()
+        self.espera(lambda: self.lig.arranque)
+        self.assertEqual(self.lig.arranque["pista"], "Autodromo Nazionale Monza")
+        self.assertIn("1:45,735", self.lig.arranque["tempo"])
+
     def test_grava_voltas_e_conta_as_do_mesmo_setup(self):
         self.lig.gravar = True
         # volta 1 apanhada a meio (não conta), depois 3 completas, a última com saída de pista

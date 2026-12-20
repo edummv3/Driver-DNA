@@ -64,6 +64,7 @@ class App:
         return {"estado": lig.estado, "gravar": lig.gravar, "erro": lig.erro,
                 "total": r["total"], "com_setup": r["com_setup"], "seguidas": r["seguidas"], "carro": r["carro"], "pista": r["pista"],
                 "ultimas": [{"tempo": m["lap_time"], "limpa": bool(m.get("valid")), "motivo": m.get("motivo", "")} for m in r["ultimas"]],
+                "arranque": lig.arranque if lig.estado != "fechado" else {},
                 "ocupado": self.ocupado, "falhou": self.falhou, "relatorios": {t: self._relatorio(t) for t in COMANDOS}}
 
     def pedir(self, rota: str) -> bool:

@@ -77,6 +77,7 @@ class _Aprendiz(SetupLearner):
         lig.parametros = parametros(t, params)
         lig.setup_lido = True
         lig.leitura = hora
+        lig._setup_atual, lig._arranque_t = (car, params, t), float("-inf")  # o ciclo refaz o plano já a seguir
         if t.evento:
             lig.eventos = [(hora, *t.evento)] + lig.eventos[:2]
         print(f"[setup {hora}] {t.evento}")
@@ -97,6 +98,9 @@ class Ligacao(threading.Thread):
         self.leitura = ""
         self.voltas_guardadas = 0  # sobe a cada volta escrita em disco
         self.erro = ""
+        self.arranque: dict = {}  # o que mudar antes de sair para a pista (referência + condições)
+        self._setup_atual = None
+        self._arranque_t = float("-inf")
         self._parar = threading.Event()
         self._escritas: list[threading.Thread] = []
         self._aprendiz = _Aprendiz(self.dados, self)
@@ -108,6 +112,27 @@ class Ligacao(threading.Thread):
         self.join(timeout)
         for t in self._escritas:
             t.join(timeout)
+
+    def atualiza_arranque(self):
+        """Mal se sabe o carro, a pista e o tempo: o que mudar já no setup."""
+        if not self._setup_atual:
+            return
+        self._arranque_t = time.monotonic()
+        car, params, table = self._setup_atual
+        meta = self.fonte.meta() or {}
+        track = meta.get("track", "")
+        if not track:
+            return
+        try:
+            from .setup.arranque import plano, texto_tempo
+
+            pl = plano(car, track, meta.get("cond") or {}, params, table)
+            self.arranque = {"pista": track, "carro": car,
+                             "mudancas": [{"titulo": m["titulo"], "de": m["de"], "para": m["para"], "porque": m["porque"]} for m in pl["mudancas"]],
+                             "avisos": [a["txt"] for a in pl["avisos"]], "tempo": texto_tempo(pl),
+                             "fonte": (pl.get("ref") or {}).get("fonte", "")}
+        except Exception:
+            traceback.print_exc()
 
     # -- voltas ------------------------------------------------------------
     def _volta(self, meta: dict, samples: list):
@@ -130,6 +155,8 @@ class Ligacao(threading.Thread):
 
     # -- ciclo -------------------------------------------------------------
     def run(self):
+        from .setup import engine  # noqa: F401  carregado já, para não atrasar a leitura a meio de uma volta
+
         while not self._parar.is_set():
             try:
                 self._ciclo()
@@ -160,6 +187,8 @@ class Ligacao(threading.Thread):
             ultimo = time.monotonic()
             if self.estado != "ligado":
                 self.estado, self.erro = "ligado", ""
+            if self._setup_atual and time.monotonic() - self._arranque_t > 20:
+                self.atualiza_arranque()  # o tempo muda durante a sessão
             if not self.gravar:
                 montador = None
                 self.fonte.drain_rivals()

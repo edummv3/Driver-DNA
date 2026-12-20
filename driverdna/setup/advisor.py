@@ -579,13 +579,15 @@ def insistencia(history: list, table: SetupTable) -> tuple[int, int]:
 MAX_INSISTE = 2
 
 
-def advise(diag: Diagnosis, params: dict[str, Param], table: SetupTable, history: list | None = None) -> dict:
+def advise(diag: Diagnosis, params: dict[str, Param], table: SetupTable, history: list | None = None, arranque: list | None = None) -> dict:
+    from .arranque import sem_choque
+
     tested = set()
     for h in history or []:
         for pid, _, _ in h.get("changes", []):
             head, _, tail = pid.rpartition("_")
             tested.add(head if head and tail in ("lf", "rf", "lr", "rr", "f", "r") else pid)
-    sugg = rank_remedies(diag, params, table, tested)
+    sugg = sem_choque(rank_remedies(diag, params, table, tested), arranque or [])
     n, lado = insistencia(history, table)
     parado = None
     if n >= MAX_INSISTE and sugg and np.sign(sum(sugg[0].remedy.eff.values())) == lado:

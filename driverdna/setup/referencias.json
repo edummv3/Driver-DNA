@@ -1,0 +1,23 @@
+{
+  "nota": "Referências de pilotos rápidos por carro e pista. Atualizado pela pesquisa diária (resultados recentes, vídeos, guias). Cada entrada diz a fonte, a data e as condições, para a app comparar com as tuas.",
+  "atualizado": "2026-12-20",
+  "entradas": [
+    {
+      "carro": "corvette z06 gt3",
+      "pista": "monza",
+      "data": "2026-12-20",
+      "fonte": "Dave Cam, vídeo «The GT3 class is so competitive right now! | iRacing GT3 at Monza» (YouTube, 20/12/2026), setup Go Setups eSports V2",
+      "condicoes": {"track_c": 22, "air_c": 19, "wet": false},
+      "volta_qualificacao_s": 105.735,
+      "pole_s": 104.567,
+      "volta_corrida_s": [105.8, 106.1],
+      "combustivel_l": 50,
+      "consumo_l_volta": 3.40,
+      "vmax_kmh": 268,
+      "vmax_nota": "antes da 1.ª chicane, em 6.ª a ~7600 rpm; pode ter algum cone de aspiração",
+      "apoio": "baixo",
+      "pressoes_quente_kpa": {"lf": 184, "rf": 175, "lr": 179, "rr": 173},
+      "pressoes_nota": "lidas no ecrã durante a corrida; referência de um piloto rápido, não um alvo oficial"
+    }
+  ]
+}

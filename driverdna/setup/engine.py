@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .advisor import advise, evaluate
+from .arranque import plano
 from .diagnose import analyse_stint, centros, fit_steer
 from .params import from_raw_dict
 from .table import SetupTable
@@ -85,7 +86,8 @@ def run(laps, root: Path) -> list[dict]:
             history.append(ev)
         last = next((s for s in reversed(stints) if s.diag is not None), None)
         latest_setup = _latest_setup(root, table, last.params if last else stints[-1].params)
-        adv = advise(last.diag, latest_setup, table, history) if last else None
+        arranque = plano(car, track, last.cond if last else {}, latest_setup, table)
+        adv = advise(last.diag, latest_setup, table, history, arranque["mudancas"]) if last else None
         if last:
             adv["checks"] = conditions_advice(last.cond, latest_setup, table) + adv["checks"]
         straight = {"available": False}
@@ -97,7 +99,7 @@ def run(laps, root: Path) -> list[dict]:
             adv["checks"] = straight_advice(straight, latest_setup, table, last.diag) + adv["checks"]
         results.append({"car": car, "track": track, "spec": table.spec, "table": table, "stints": stints,
                         "last": last, "advice": adv, "history": history, "params": latest_setup,
-                        "straight": straight})
+                        "straight": straight, "arranque": arranque})
     return results
 
 

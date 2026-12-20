@@ -177,6 +177,17 @@ class Incongruencias(unittest.TestCase):
             self.assertEqual(insistencia([a, dict(b, verdict="melhorou")], t)[0], 0)
             self.assertEqual(insistencia([a, {"changes": [("arb_r", "1", "2")], "verdict": "inconclusivo"}], t), (1, 1))
 
+    def test_arranque_e_equilibrio_nao_se_contradizem(self):
+        from types import SimpleNamespace as NS
+        from driverdna.setup.advisor import R as REM
+        from driverdna.setup.arranque import sem_choque
+        todas = [NS(remedy=r) for r in REM]
+        fica = {s.remedy.key for s in sem_choque(todas, [{"id": "asa"}, {"id": "camber_f"}])}
+        self.assertNotIn("camber_f_more", fica)
+        self.assertFalse(any(s.remedy.base == "wing" for s in sem_choque(todas, [{"id": "asa"}])))
+        self.assertIn("camber_f_more", {s.remedy.key for s in sem_choque(todas, [{"id": "camber_r"}])})
+        self.assertEqual(len(sem_choque(todas, [])), len(todas))
+
     def test_os_dois_relatorios_dao_o_mesmo_nome(self):
         from driverdna.pistas import nome
         self.assertEqual(nome("Autodromo Nazionale Monza", 5750.8, 2154), "Roggia")
