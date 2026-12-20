@@ -144,8 +144,30 @@ class SetupTable:
         self.path.write_text(json.dumps(self.data, ensure_ascii=False, indent=1), encoding="utf-8")
 
     # -- consulta --------------------------------------------------------
+    def limites(self, p: Param) -> tuple[float | None, float | None]:
+        """Mínimo e máximo do jogo para este parâmetro (ficheiro do carro), na unidade em que o jogo o mostra.
+
+        Um limite com "unit" só vale nessa unidade (159 kPa não é 159 psi)."""
+        spec = self.spec.get("params", {}).get(p.pid) or self.spec.get("params", {}).get(canon(p.pid)) or {}
+        su = spec.get("unit")
+        if su and (not p.value or p.value.unit != su):
+            return None, None
+        return spec.get("min"), spec.get("max")
+
     def info(self, p: Param) -> StepInfo:
+        """Passo e limites. Os limites do ficheiro do carro valem sempre, também com passos aprendidos."""
+        i = self._info(p)
+        lo, hi = self.limites(p)
+        if lo is not None:
+            i.lo, i.lo_known = lo, True
+        if hi is not None:
+            i.hi, i.hi_known = hi, True
+        return i
+
+    def _info(self, p: Param) -> StepInfo:
         spec = self.spec.get("params", {}).get(p.pid, {})
+        if spec.get("unit") and (not p.value or p.value.unit != spec["unit"]):
+            spec = {}  # limites escritos noutra unidade não servem para este valor
         cp = canon(p.pid)
         unit = p.value.unit if p.value else ""
         key = cp if self.data.get(cp, {}).get("unit") == unit else f"{cp}@{unit}"
@@ -218,6 +240,9 @@ class SetupTable:
             return parse_value(opts[j]), "manual"
         if not v.is_number:
             return None, "não numérico"
+        if (clicks < 0 and info.lo_known and info.lo is not None and v.num <= info.lo + 1e-9) or \
+                (clicks > 0 and info.hi_known and info.hi is not None and v.num >= info.hi - 1e-9):
+            return None, "limite"  # já no limite do jogo, mesmo sem saber o passo
         if info.step is not None:
             dec = max(v.decimals, len(str(info.step).split(".")[1]) if "." in str(info.step) and not float(info.step).is_integer() else 0)
             new = _round(v.num + clicks * info.step, dec)
@@ -237,6 +262,8 @@ class SetupTable:
                 if nxt is None:
                     return None, "por confirmar"
                 cur = nxt
+            if (info.lo_known and info.lo is not None and cur < info.lo - 1e-9) or (info.hi_known and info.hi is not None and cur > info.hi + 1e-9):
+                return None, "limite"
             dec = v.decimals
             return parse_value(f"{cur:.{dec}f}{_unit_txt(v)}"), "aprendido"
         return None, "por confirmar"

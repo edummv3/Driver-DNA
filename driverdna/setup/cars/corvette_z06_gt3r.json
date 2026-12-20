@@ -142,6 +142,18 @@
         "Wet"
       ],
       "src": "p. 12"
+    },
+    "pressure_lf": {
+      "min": 159,
+      "unit": "kpa",
+      "seco_no_minimo": true,
+      "src": "Garagem do iRacing (20/12/2026): 159 kPa é o mínimo da pressão a frio. Em seco, nos GT3 a pressão a frio fica no mínimo (consenso dos guias; a pressão a quente de referência é só informação)."
+    },
+    "pressure_lr": {
+      "min": 159,
+      "unit": "kpa",
+      "seco_no_minimo": true,
+      "src": "Garagem do iRacing (20/12/2026): 159 kPa é o mínimo da pressão a frio. Em seco, nos GT3 a pressão a frio fica no mínimo (consenso dos guias; a pressão a quente de referência é só informação)."
     }
   },
   "targets": {

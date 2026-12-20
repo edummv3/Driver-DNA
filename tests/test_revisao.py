@@ -55,10 +55,13 @@ class Gravacao(unittest.TestCase):
     def test_diagnostico_tira_as_voltas_frias_de_cada_stint(self):
         from driverdna.setup.diagnose import voltas_usadas
 
-        laps = [SimpleNamespace(meta={"valid": True, "recorded_at": "x", "lap_index": 10 + i, "volta_stint": 1 + i}) for i in range(6)]
-        self.assertEqual([l.meta["volta_stint"] for l in voltas_usadas(laps)], [3, 4, 5, 6])
+        # GT3: fora a volta de saída e as 3 primeiras lançadas (pico dos pneus à 4.ª-5.ª lançada)
+        laps = [SimpleNamespace(meta={"valid": True, "recorded_at": "x", "lap_index": 10 + i, "volta_stint": 1 + i}) for i in range(8)]
+        self.assertEqual([l.meta["volta_stint"] for l in voltas_usadas(laps)], [5, 6, 7, 8])
         antigas = [SimpleNamespace(meta={"valid": True, "recorded_at": "x", "lap_index": 1 + i}) for i in range(6)]
         self.assertEqual(len(voltas_usadas(antigas)), 4)  # voltas antigas continuam a funcionar
+        curtas = laps[:6]  # se sobram menos de 3 voltas quentes, usa todas as limpas
+        self.assertEqual(len(voltas_usadas(curtas)), 6)
 
 
 class Rivais(unittest.TestCase):
