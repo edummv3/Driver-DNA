@@ -211,7 +211,8 @@ class Diagnosis:
 def voltas_usadas(laps) -> list:
     """Voltas limpas que contam para o tempo e para o equilíbrio: sem as de aquecer pneus, se sobrarem 3."""
     ok = sorted((l for l in laps if l.meta.get("valid", True)), key=lambda l: (l.meta.get("recorded_at", ""), l.meta.get("lap_index", 0)))
-    quentes = [l for l in ok if l.meta.get("lap_index", AQUECE + 1) > AQUECE]
+    # 'volta_stint' conta desde a saída das boxes; as voltas antigas só têm 'lap_index' (desde que o gravador abriu)
+    quentes = [l for l in ok if l.meta.get("volta_stint", l.meta.get("lap_index", AQUECE + 1)) > AQUECE]
     return quentes if len(quentes) >= 3 else ok
 
 
