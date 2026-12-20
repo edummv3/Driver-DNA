@@ -81,6 +81,19 @@ def _valor_para(table, p: Param, alvo: float) -> tuple[str, str]:
     return f"{alvo:.{dec}f}{_unidade(p)}", "cerca"
 
 
+def _cliques(table, pid: str, sentido: str) -> int | None:
+    """+1 ou -1 para 'softer'/'stiffer' (barras) ou 'damping'/'undamping' (amortecedores), pelo manual do carro.
+
+    O sentido muda de carro para carro (no Corvette a barra 6 é a mais macia e 0 cliques é o máximo de
+    amortecimento). Se o ficheiro do carro não o disser, devolve None e a linha não aparece."""
+    sp = table.spec.get("params", {}).get(pid, {})
+    d = sp.get("stiffer" if sentido in ("stiffer", "softer") else "more_damping")
+    if d not in ("up", "down"):
+        return None
+    s = 1 if d == "up" else -1
+    return s if sentido in ("stiffer", "damping") else -s
+
+
 def _unidade(p: Param) -> str:
     import re
 
@@ -194,7 +207,8 @@ def _mecanica(params, table, base, med, estado, out):
             wb = (base or {}).get("wing")
             if wb is not None and wb.value.is_number and estado["asa_alvo"] < wb.value.num - 0.75:
                 pb = _com_valor(p, bp.value.raw)
-                tgt, note = table.target(pb, +1)  # +1 = mais macia neste carro (6 é a mais macia)
+                n = _cliques(table, "arb_r", "softer")
+                tgt, note = table.target(pb, n) if n else (None, "")
                 if tgt is not None:
                     alvo = tgt.raw
                     porque = (f"No teu melhor stint estava em {bp.value.raw} com asa {wb.value.raw}. Com menos asa o apoio passa para a frente, "
@@ -336,7 +350,9 @@ def _combustivel(params, stints, out):
     f = params.get("fuel")
     if f is None or not f.value.is_number:
         return
-    usos = [l.meta.get("fuel_used") for s in stints or [] for l in s.laps if l.meta.get("fuel_used")]
+    # só voltas limpas: as de boxes têm reabastecimento (gasto negativo) ou partes paradas
+    usos = [l.meta["fuel_used"] for s in stints or [] for l in s.laps
+            if l.meta.get("valid", True) and (l.meta.get("fuel_used") or 0) > 0]
     if usos:
         c = statistics.median(usos)
         porque = (f"Gastas {_n(c, 2)} L por volta: {f.value.raw} dá ~{int(f.value.num // c)} voltas. "
@@ -361,7 +377,7 @@ def afinacao(params: dict, folha: list, table, pf: dict | None) -> list[dict]:
 
     def passo(pid, n, nome=None):
         p = nova.get(pid)
-        if p is None or p.value is None:
+        if p is None or p.value is None or not n:
             return None
         tgt, note = table.target(p, n)
         if tgt is None and p.base == "wing" and p.value.is_number:
@@ -373,10 +389,10 @@ def afinacao(params: dict, folha: list, table, pf: dict | None) -> list[dict]:
 
     grupos = [
         {"se": f"A traseira foge nas curvas rápidas ({pf.get('rapidas', 'curvas rápidas')})",
-         "faz": [passo("wing", +1, "Asa"), passo("arb_r", +1, "Barra traseira (mais macia)")],
+         "faz": [passo("wing", +1, "Asa"), passo("arb_r", _cliques(table, "arb_r", "softer"), "Barra traseira (mais macia)")],
          "porque": "Mais asa põe apoio atrás; a barra mais macia dá aderência mecânica à traseira."},
         {"se": f"Sai de frente a meio das curvas ({pf.get('medias', 'curvas médias')})",
-         "faz": [passo("arb_r", -1, "Barra traseira (mais rígida)"), passo("diff_preload", -1, "Pré-carga do diferencial")],
+         "faz": [passo("arb_r", _cliques(table, "arb_r", "stiffer"), "Barra traseira (mais rígida)"), passo("diff_preload", -1, "Pré-carga do diferencial")],
          "porque": "Barra traseira mais rígida faz a traseira rodar; menos pré-carga tira subviragem com o pé fora do acelerador (manual p. 19)."},
         {"se": "A traseira escorrega ao acelerar à saída das chicanes",
          "faz": [passo("tc", +1, "Controlo de tração"), passo("diff_preload", -1, "Pré-carga do diferencial")],
@@ -384,8 +400,9 @@ def afinacao(params: dict, folha: list, table, pf: dict | None) -> list[dict]:
     ]
     if pf.get("corretores") == "altos":
         grupos.append({"se": f"O carro salta ou perde a frente nos corretores ({pf.get('lentas', 'chicanes')})",
-                       "faz": [passo("hsc_f", +3, "Compressão rápida (frente)"), passo("hsc_r", +3, "Compressão rápida (trás)")],
-                       "porque": "Menos amortecimento de compressão rápida deixa a roda subir o corretor sem levantar o carro (manual p. 20: mais cliques = menos amortecimento)."})
+                       "faz": [passo(x, 3 * (_cliques(table, x, "undamping") or 0), f"Compressão rápida ({lado})")
+                               for x, lado in (("hsc_f", "frente"), ("hsc_r", "trás"))],
+                       "porque": "Menos amortecimento de compressão rápida deixa a roda subir o corretor sem levantar o carro (manual p. 20)."})
     for g in grupos:
         g["faz"] = [x for x in g["faz"] if x]
     return [g for g in grupos if g["faz"]]
@@ -461,7 +478,7 @@ def main(argv=None):
     (car, track), stints = max(grupos.items(), key=lambda kv: kv[1][-1].start)
     table = SetupTable(root, car)
     for st in stints:
-        table.observe(st.params)
+        table.registar(st.params)
         st.diag = analyse_stint(st.laps, L=table.spec.get("wheelbase_m", 2.7), max_rpm=table.spec.get("redline_rpm", 0))
     params = _latest_setup(root, table, stints[-1].params, sempre=True)
     print(texto(gerar(car, track, stints[-1].cond, params, table, stints)))
