@@ -365,14 +365,35 @@ def _pressoes(params, table, ref, cond, out):
     out.append(it)
 
 
-def _fica(params, out):
+def _aero_medida(params, table, cj, out):
+    """Asa e alturas pelo que a telemetria mostrou (alturas.conjunto): as três linhas saem da mesma decisão."""
+    conf = {"muda": "média", "fica": "alta", "por_medir": "baixa"}[cj["estado"]]
+    porque = " ".join([*cj["viu"], cj["porque"]])
+    wing = params["wing"]
+    alvo, origem = _valor_para(table, wing, wing.value.num + cj["asa"]) if cj["asa"] else (wing.value.raw, "visto")
+    fonte = "As tuas voltas (.ibt); " + table.spec.get("targets", {}).get("wing_equivalence", {}).get("src", "")
+    out.append(_item("Aerodinâmica", "Asa traseira", wing, alvo, porque, conf, fonte, origem))
+    for nome, d, cs in (("Altura ao solo (frente)", cj["frente"], ("lf", "rf")), ("Altura ao solo (trás)", cj["tras"], ("lr", "rr"))):
+        ps = [params[f"ride_height_{c}"] for c in cs]
+        k = ps[0].value.base()[0] / ps[0].value.num  # o piloto pode ter a garagem em polegadas
+        vs = [_valor_para(table, p, p.value.num + d / k) if d else (p.value.raw, "visto") for p in ps]
+        txt = cj["porque"] + " Muda os dois lados por igual e deixa esta mudança para o fim: a asa e as molas mexem nas alturas." if d else "Fica como está."
+        it = _item("Aerodinâmica", nome, ps[0], " / ".join(dict.fromkeys(v[0] for v in vs)), txt, conf, fonte, vs[0][1], [p.pid for p in ps])
+        it["atual"] = " / ".join(dict.fromkeys(p.value.raw for p in ps))
+        it["muda"] = bool(d)
+        out.append(it)
+
+
+def _fica(params, out, alturas=True):
     """O que fica como está, e porquê (para o piloto saber que foi visto)."""
     fixos = [
         ("toe_front_f", "Pneus e geometria", "Convergência dianteira", "Ajuda a curvar nas chicanes lentas. Menos negativa só se quiseres +1 km/h na reta.", "média", "Manual p. 14"),
         ("toe_lr", "Pneus e geometria", "Convergência traseira", "Segura a traseira nas travagens e nas curvas rápidas. Mexer aqui é a última coisa.", "média", "Manual p. 18"),
-        ("ride_height_lf", "Aerodinâmica", "Altura ao solo (frente)", "O manual diz que o Corvette gosta de pouco rake. Só muda quando a app ler as alturas reais em pista.", "baixa", "Manual p. 17"),
-        ("ride_height_lr", "Aerodinâmica", "Altura ao solo (trás)", "Idem: a asa trata do equilíbrio; as alturas ficam.", "baixa", "Manual p. 17"),
     ]
+    if alturas:
+        porque = "Ainda não há medições em pista com este setup que mostrem motivo para mexer."
+        fixos += [("ride_height_lf", "Aerodinâmica", "Altura ao solo (frente)", porque, "baixa", ""),
+                  ("ride_height_lr", "Aerodinâmica", "Altura ao solo (trás)", porque, "baixa", "")]
     for pid, tema, nome, porque, conf, fonte in fixos:
         p = params.get(pid)
         if p is not None and p.value:
@@ -550,8 +571,10 @@ def _foge_rapidas(nova: dict, table, pf: dict, passo) -> dict:
                       "(como asa +1, garagem do iRacing) e reduz o rake, que o manual diz que o Corvette prefere."}
 
 
-def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, refs=None) -> dict:
-    """A folha de setup completa. params = setup atual (com temperaturas do último stint, se houver)."""
+def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, refs=None, aero: dict | None = None) -> dict:
+    """A folha de setup completa. params = setup atual (com temperaturas do último stint, se houver).
+
+    aero = decisão de alturas.conjunto; sem medições deste setup, a asa vem do perfil da pista."""
     from .arranque import referencia, tempo_esperado
 
     cond = dict(cond or {})
@@ -566,14 +589,20 @@ def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, re
         folha.append({"tema": "Pneus e geometria", "nome": "Chuva", "pids": [], "atual": "", "proposto": "", "muda": False,
                       "porque": "Pista molhada: esta folha é para seco. Pneus Wet, ABS e TC 7 a 11 (manual p. 15).", "confianca": "alta",
                       "fonte": "Manual p. 12 e 15", "origem": ""})
-    _asa(params, table, pf, ref, cond, base_params, folha, estado)
+    medida = bool(aero and aero["estado"] != "nao_sei" and not cond.get("wet"))
+    if medida:
+        _aero_medida(params, table, aero, folha)
+        # tirar asa sem baixar a traseira passa apoio para a frente; com as duas o equilíbrio fica igual
+        estado["asa_alvo"] = params["wing"].value.num + (aero["asa"] if not aero["tras"] else 0.0)
+    else:
+        _asa(params, table, pf, ref, cond, base_params, folha, estado)
     _mecanica(params, table, base_params, med, estado, folha)
     medido = stints[-1].params if stints else None  # o setup com que as temperaturas foram medidas
     voltas = sum(1 for l in stints[-1].laps if l.meta.get("motivo") != "boxes") if stints else None
     _cambagem(params, table, folha, medido, voltas)
     _pressoes(params, table, ref, cond, folha)
     _caixa(params, table, last, ref, folha)
-    _fica(params, folha)
+    _fica(params, folha, alturas=not medida)
     _combustivel(params, stints, folha)
     alvo = ler_alvo(table, track)
     if alvo:

@@ -143,6 +143,8 @@
       ],
       "src": "p. 12"
     },
+    "ride_height_lf": {"min": 50.0, "unit": "mm", "src": "iRacing, notas da 2024 Season 3 (GT3: são aceites alturas mínimas de exatamente 50,0 mm). No Nürburgring Nordschleife o mínimo é 70 mm (manual p. 21)."},
+    "ride_height_lr": {"min": 50.0, "unit": "mm", "src": "iRacing, notas da 2024 Season 3 (GT3: são aceites alturas mínimas de exatamente 50,0 mm). No Nürburgring Nordschleife o mínimo é 70 mm (manual p. 21)."},
     "pressure_lf": {
       "min": 159,
       "unit": "kpa",
@@ -197,6 +199,7 @@
     "downforce_src": "p. 22: velocidade máxima abaixo de 250 km/h = muito apoio; 250 a 270 = médio; acima de 270 = pouco",
     "aero_model": {
       "pct_frente_por_grau_asa": -1.075,
+      "ref": {"wing": 9.5, "front_rh_mm": 38.0, "rear_rh_mm": 46.0, "pct_frente": 41.2},
       "src": "Calculadora aerodinâmica do jogo com as mesmas alturas (38/46 mm): asa 9,5° = 41,2% à frente, asa 5,5° = 45,5% (setups testados em 20/12/2026). Cada grau de asa a menos põe ~1,1% do apoio para a frente."
     }
   },

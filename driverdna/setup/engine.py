@@ -65,19 +65,45 @@ def build_stints(laps) -> dict:
     return out
 
 
-def run(laps, root: Path) -> list[dict]:
+def analisa(stints: list, table) -> None:
+    """Diagnóstico de cada stint, com a mesma direção e as mesmas curvas para todos se poderem comparar."""
+    L = table.spec.get("wheelbase_m", 2.7)
+    max_rpm = table.spec.get("redline_rpm") or (stints[-1].laps[0].meta.get("max_rpm", 0) if stints else 0)
+    validas = [l for st in stints for l in st.laps if l.meta.get("valid", True)]
+    steer = fit_steer(validas, L, table.spec.get("steer_ratio")) if len(validas) >= 3 else None
+    curvas = centros(validas) if len(validas) >= 3 else None
+    for st in stints:
+        table.registar(st.params)  # entre stints podem ter sido vários cliques: nunca conta como um
+        st.diag = analyse_stint(st.laps, L=L, max_rpm=max_rpm, steer=steer, centres=curvas)
+
+
+def aero_medida(table, car: str, track: str, stints: list, pastas=None):
+    """Lê os .ibt novos e devolve uma função: params -> (alturas medidas, decisão sobre asa e alturas)."""
+    from . import alturas as alt
+    from .arranque import referencia
+    from .params import to_raw_dict
+    from .straights import compare
+
+    alt.atualiza(table, car, pastas)
+    ref = referencia(car, track)
+
+    def decide(params: dict) -> tuple[dict | None, dict]:
+        atual = alt.plataforma(to_raw_dict(params))
+        # o equilíbrio e a velocidade na reta têm de ser do setup que está no carro
+        st = next((s for s in reversed(stints) if s.diag is not None and alt.igual(alt.plataforma(to_raw_dict(s.params)), atual)), None)
+        retas = compare([l for l in st.laps if l.meta.get("valid", True)], st.laps[0].meta.get("track_length", 0), car) if st else None
+        al = alt.ultimas(table, track, atual)
+        return al, alt.conjunto(params, table, al, st.diag if st else None, retas, ref, stints)
+
+    return decide
+
+
+def run(laps, root: Path, pastas=None) -> list[dict]:
     """Uma análise por carro + pista, com o stint mais recente e o histórico de testes."""
     results = []
     for (car, track), stints in build_stints(laps).items():
         table = SetupTable(root, car)
-        L = table.spec.get("wheelbase_m", 2.7)
-        max_rpm = table.spec.get("redline_rpm") or stints[-1].laps[0].meta.get("max_rpm", 0)
-        validas = [l for st in stints for l in st.laps if l.meta.get("valid", True)]
-        steer = fit_steer(validas, L, table.spec.get("steer_ratio")) if len(validas) >= 3 else None
-        curvas = centros(validas) if len(validas) >= 3 else None
-        for st in stints:
-            table.registar(st.params)  # entre stints podem ter sido vários cliques: nunca conta como um
-            st.diag = analyse_stint(st.laps, L=L, max_rpm=max_rpm, steer=steer, centres=curvas)
+        analisa(stints, table)
         history = []
         for a, b in zip(stints, stints[1:]):
             ev = evaluate({"params": a.params, "laps": a.laps, "diag": a.diag},
@@ -103,18 +129,29 @@ def run(laps, root: Path) -> list[dict]:
             valid = [l for l in last.laps if l.meta.get("valid", True)]
             straight = compare(valid, last.laps[0].meta.get("track_length", 0), car)
             adv["checks"] = straight_advice(straight, latest_setup, table, last.diag) + adv["checks"]
+        atual = _latest_setup(root, table, stints[-1].params, sempre=True)
+        als, aero = None, None
+        try:
+            als, aero = aero_medida(table, car, track, stints, pastas)(atual)
+            if als and last:
+                last.diag.aero = {"available": True, "front_mm": als["reta"]["frente"], "rear_mm": als["reta"]["tras"]}
+        except Exception:  # sem alturas o resto do relatório continua a valer
+            import traceback
+
+            traceback.print_exc()
         completo = None
         try:
             from .setup_completo import gerar
 
-            completo = gerar(car, track, last.cond if last else {}, _latest_setup(root, table, stints[-1].params, sempre=True), table, stints)
+            completo = gerar(car, track, last.cond if last else {}, atual, table, stints, aero=aero)
         except Exception:  # a folha completa nunca pode impedir o resto do relatório
             import traceback
 
             traceback.print_exc()
         results.append({"car": car, "track": track, "spec": table.spec, "table": table, "stints": stints,
                         "last": last, "advice": adv, "history": history, "params": latest_setup,
-                        "straight": straight, "arranque": arranque, "completo": completo})
+                        "straight": straight, "arranque": arranque, "completo": completo,
+                        "alturas": als, "aero_conjunto": aero})
     return results
 
 

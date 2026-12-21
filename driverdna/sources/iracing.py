@@ -45,6 +45,13 @@ def _rpm(value) -> float:
         return 0.0
 
 
+def nome_pista(wi: dict) -> str:
+    """Nome da pista com o traçado, a partir da secção WeekendInfo (igual em direto e nos ficheiros .ibt)."""
+    track = wi.get("TrackDisplayName") or wi.get("TrackName") or "?"
+    cfg = wi.get("TrackConfigName")
+    return f"{track} - {cfg}" if cfg else track
+
+
 class IRacingSource:
     """Fonte de frames do iRacing. Devolve dicts no formato comum do gravador."""
 
@@ -102,10 +109,7 @@ class IRacingSource:
         wi = ir["WeekendInfo"] or {}
         idx = di.get("DriverCarIdx")
         me = next((d for d in di.get("Drivers", []) if d.get("CarIdx") == idx), {})
-        track = wi.get("TrackDisplayName") or wi.get("TrackName") or "?"
-        cfg = wi.get("TrackConfigName")
-        if cfg:
-            track = f"{track} - {cfg}"
+        track = nome_pista(wi)
         my_class_id = me.get("CarClassID")
         self._rival_ids = {
             d.get("CarIdx"): {"car": d.get("CarScreenName") or "?", "class": d.get("CarClassShortName") or ""}
