@@ -24,6 +24,7 @@ import math
 import numpy as np
 
 from ..storage import load_rivals
+from .table import compensa_menos_asa
 
 DRAFT_M = 120.0  # carro à frente a menos disto = em aspiração
 VACUO_S = 5.0  # a velocidade ganha no vácuo demora a perder-se: conta também o que houve nestes segundos antes
@@ -259,9 +260,10 @@ def straight_advice(cmp: dict, params: dict, table, diag) -> list[dict]:
             tgt = table.target(gs, +1)[0] if gs else None
             txt += f" Bates no limitador {lim:.1f} s por volta: a caixa está curta" + (f"; passa de {gs.value.raw} para {tgt.text or tgt.raw}." if tgt else ".")
         else:
-            wing = params.get("wing")
+            wing, como = params.get("wing"), compensa_menos_asa(table.spec)
             txt += (" Não é a caixa (não bates no limitador). A causa provável é arrasto: asa ou rake a mais. "
-                    "Experimenta asa −1 grau e, para manter o equilíbrio, frente +1,5 mm ou traseira −5 mm (texto da garagem do iRacing).")
+                    "Experimenta asa −1 grau" + (f" e, para manter o equilíbrio, {como}." if como else
+                                                 ". Neste carro ainda não sei que altura compensa a asa."))
             if wing is not None:
                 txt += f" Asa atual: {wing.value.raw}."
         out.append({"kind": "sugestao", "txt": txt, "src": f"Referência: {cmp['n_cars']} carros ({cmp['pool']}) nesta sessão, sem passagens em aspiração."})

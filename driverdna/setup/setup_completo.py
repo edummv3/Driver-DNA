@@ -208,7 +208,7 @@ def _asa(params, table, pf, ref, cond, base_params, out, estado):
         out.append(_item("Aerodinâmica", "Asa traseira", wing, proposto, porque, conf,
                          am.get("src", "") + " " + t.get("downforce_src", ""), origem))
     else:
-        out.append(_item("Aerodinâmica", "Asa traseira", wing, wing.value.raw, "Sem perfil desta pista: fica a tua asa.", "baixa", ""))
+        out.append(_item("Aerodinâmica", "Asa traseira", wing, wing.value.raw, "Não tenho dados que cheguem deste carro ou desta pista para mudar a asa: fica a tua.", "baixa", ""))
 
 
 def _mecanica(params, table, base, med, estado, out):
@@ -368,6 +368,8 @@ def _pressoes(params, table, ref, cond, out):
 def _aero_medida(params, table, cj, out):
     """Asa e alturas pelo que a telemetria mostrou (alturas.conjunto): as três linhas saem da mesma decisão."""
     conf = {"muda": "média", "fica": "alta", "por_medir": "baixa"}[cj["estado"]]
+    if cj.get("falta"):
+        conf = "baixa"
     porque = " ".join([*cj["viu"], cj["porque"]])
     wing = params["wing"]
     alvo, origem = _valor_para(table, wing, wing.value.num + cj["asa"]) if cj["asa"] else (wing.value.raw, "visto")
@@ -543,8 +545,8 @@ def afinacao(params: dict, folha: list, table, pf: dict | None) -> list[dict]:
 def _foge_rapidas(nova: dict, table, pf: dict, passo) -> dict:
     """Traseira a fugir nas curvas rápidas: é falta de apoio atrás, e acima de ~170 km/h a barra quase não conta.
 
-    Primeiro asa +1; se a asa já estiver no máximo, traseira 5 mm mais baixa (equivale a asa +1 no
-    equilíbrio, garagem do iRacing) e menos rake, que o manual diz que o Corvette prefere."""
+    Primeiro asa +1; se a asa já estiver no máximo, a traseira mais baixa que equivalha
+    a asa +1 neste carro. Sem saber essa equivalência ou a altura mínima, não se sugere altura."""
     se = f"A traseira foge nas curvas rápidas ({pf.get('rapidas', 'curvas rápidas')})"
     wing = nova.get("wing")
     md = table.spec.get("targets", {}).get("max_downforce", {}).get("wing")
@@ -552,23 +554,25 @@ def _foge_rapidas(nova: dict, table, pf: dict, passo) -> dict:
         return {"se": se, "faz": [passo("wing", +1, "Asa")],
                 "porque": "É falta de apoio atrás: mais asa põe apoio na traseira. A barra traseira não ajuda aqui, "
                           "porque a esta velocidade quem segura o carro é a aerodinâmica."}
-    faz = []
+    from .table import _mm, clicks_for_amount, equivalencia
+
+    faz, eq = [], equivalencia(table.spec)
+    if eq is None:
+        return {"se": se, "faz": [], "porque": ""}
+    mm = abs(eq[1])
     for pid in ("ride_height_lr", "ride_height_rr"):
         p = nova.get(pid)
-        if p is None or not p.value.is_number:
+        if p is None or not p.value.is_number or table.limites(p)[0] is None:
             continue
-        from .table import clicks_for_amount
-
-        n, _ = clicks_for_amount(table, p, -5.0)
+        n, _ = clicks_for_amount(table, p, -mm)
         if n is None:
-            faz.append({"nome": p.name, "de": p.value.raw, "para": "5 mm mais baixa", "nota": "passo por confirmar"})
+            faz.append({"nome": p.name, "de": p.value.raw, "para": f"{_mm(mm)} mm mais baixa", "nota": "passo por confirmar"})
             continue
         tgt, note = table.target(p, n)
         if tgt is not None:
             faz.append({"nome": p.name, "de": p.value.raw, "para": tgt.raw, "nota": note})
     return {"se": se, "faz": faz,
-            "porque": "A asa já está no máximo: baixar a traseira 5 mm põe o equilíbrio aerodinâmico mais atrás "
-                      "(como asa +1, garagem do iRacing) e reduz o rake, que o manual diz que o Corvette prefere."}
+            "porque": f"A asa já está no máximo: baixar a traseira {_mm(mm)} mm põe o equilíbrio aerodinâmico mais atrás, como asa +1."}
 
 
 def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, refs=None, aero: dict | None = None) -> dict:

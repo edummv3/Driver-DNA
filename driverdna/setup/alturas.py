@@ -28,6 +28,7 @@ from pathlib import Path
 import numpy as np
 
 from .params import from_raw_dict, read_setup, to_raw_dict
+from .table import equivalencia
 
 FICHEIRO = "alturas.json"
 VERSAO = 1  # sobe quando o resumo muda: os ficheiros são lidos de novo
@@ -217,7 +218,7 @@ def equilibrio(spec: dict, asa: float, frente: float, tras: float) -> float | No
     t = spec.get("targets", {})
     am, eq = t.get("aero_model", {}), t.get("wing_equivalence", {})
     ref, k = am.get("ref"), am.get("pct_frente_por_grau_asa")
-    if not (ref and k and eq):
+    if not (ref and k and equivalencia(spec)):
         return None
     graus = (asa - ref["wing"]) - (frente - ref["front_rh_mm"]) / eq["front_rh_mm_per_wing"] - (tras - ref["rear_rh_mm"]) / eq["rear_rh_mm_per_wing"]
     return round(ref["pct_frente"] + graus * k, 1)
@@ -312,9 +313,9 @@ def conjunto(params: dict, table, al: dict | None, diag, retas=None, ref=None, s
     if "travagem" in al:
         viu.append(f"A travar, o ponto mais baixo da frente fica a {_num(al['travagem']['nariz_min'])} mm do chão.")
     t = table.spec.get("targets", {})
-    eq = t.get("wing_equivalence", {})
+    eq = equivalencia(table.spec)
     wing, atras = params.get("wing"), params.get("ride_height_lr")
-    if not eq or wing is None or not wing.value.is_number:
+    if eq is None or wing is None or not wing.value.is_number:
         return res("nao_sei", "Alturas medidas, sem sugestão",
                    "Para este carro ainda não sei quanto a altura vale em graus de asa, por isso não invento uma mudança.", viu)
     atual, medido = plataforma(to_raw_dict(params)), (al["asa"], al["estatica_frente"], al["estatica_tras"])
@@ -325,11 +326,13 @@ def conjunto(params: dict, table, al: dict | None, diag, retas=None, ref=None, s
         return res("por_medir", "Ainda por medir com este setup",
                    "As últimas voltas medidas foram com outra asa ou outras alturas. Faz pelo menos 3 voltas limpas com este setup e a app volta a medir.", viu)
 
-    dt, df = eq["rear_rh_mm_per_wing"], -eq["front_rh_mm_per_wing"]  # mm que valem 1 grau de asa
+    dt, df = eq[1], -eq[0]  # mm que valem 1 grau de asa
     lo_t = table.limites(atras)[0]
     if ef >= NORDSCHLEIFE_MM - 1:  # setup do Nordschleife, onde o mínimo dos GT3 é outro
         lo_t = max(lo_t or 0, NORDSCHLEIFE_MM)
+    falta = [] if lo_t is not None else ["a altura mínima da traseira"]  # o que não sei deste carro: diz-se, não se adivinha
     asa_min = t.get("min_drag", {}).get("wing")
+    falta += [] if asa_min is not None else ["até onde a asa pode descer"]
     pode_asa = asa_min is not None and wing.value.num - 1 >= asa_min - 1e-9
     pode_tras = lo_t is not None and et - dt >= lo_t + FOLGA_LEGAL_MM and al["tras_min"] - dt >= TRAS_MIN_MM
     estado, med = _nas_rapidas(diag)
@@ -368,7 +371,10 @@ def conjunto(params: dict, table, al: dict | None, diag, retas=None, ref=None, s
     elif pode_asa:
         out = res("muda", "Menos asa e frente mais alta",
                   f"Menos 1 grau de asa tira arrasto; a frente {_num(df)} mm mais alta mantém o equilíbrio. "
-                  "A traseira já não pode descer mais.", viu, asa=-1.0, frente=df)
+                  + ("A traseira já não pode descer mais." if lo_t is not None else "Não baixo a traseira porque não sei a altura mínima deste carro."), viu, asa=-1.0, frente=df)
+    if out is None and falta:
+        return {**res("fica", "Asa e alturas ficam", f"Perdes na reta, mas neste carro ainda não sei {' nem '.join(falta)}. "
+                      "Prefiro dizer-te isso a sugerir um valor que o jogo pode não aceitar.", viu), "falta": falta}
     if out is None:
         return res("fica", "Asa e alturas ficam", "Perdes na reta, mas a asa ou a traseira já estão no limite do que posso baixar com segurança.", viu)
     pior = _ja_testado(stints, wing.value.num + out["asa"], ef + out["frente"], et + out["tras"], wing.value.num, ef, et)

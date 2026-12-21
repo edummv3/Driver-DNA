@@ -275,6 +275,23 @@ def _unit_txt(v: Value) -> str:
     return (m.group(1) + m.group(2)) if m else (" " + v.unit if v.unit else "")
 
 
+def equivalencia(spec: dict) -> tuple[float, float] | None:
+    """(mm à frente, mm atrás) que valem +1 grau de asa no equilíbrio deste carro; None se não se sabe (varia muito entre carros)."""
+    eq = spec.get("targets", {}).get("wing_equivalence") or {}
+    f, t = eq.get("front_rh_mm_per_wing"), eq.get("rear_rh_mm_per_wing")
+    return (f, t) if f and t else None
+
+
+def _mm(x: float) -> str:
+    return f"{x:g}".replace(".", ",")
+
+
+def compensa_menos_asa(spec: dict) -> str:
+    """Como manter o equilíbrio com menos 1 grau de asa neste carro ('' se não se sabe)."""
+    eq = equivalencia(spec)
+    return f"sobe a frente {_mm(abs(eq[0]))} mm ou baixa a traseira {_mm(abs(eq[1]))} mm" if eq else ""
+
+
 def clicks_for_amount(table: SetupTable, p: Param, amount_base: float) -> tuple[int | None, str]:
     """Quantos cliques dão uma variação em unidades base (p.ex. -1,5 mm de altura)."""
     info = table.info(p)

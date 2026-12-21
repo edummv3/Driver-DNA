@@ -22,14 +22,14 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
 
 from .diagnose import CLASSES, PHASES, PHASE_PT, THR, Diagnosis, Symptom, voltas_usadas
 from .params import CORNER_PT, Param, diff, parse_value
-from .table import SetupTable, canon, clicks_for_amount
+from .table import SetupTable, _mm, canon, clicks_for_amount, equivalencia
 
 PROFILE = {"mec": {"lenta": 1.0, "media": 0.7, "rapida": 0.4},
            "aero": {"lenta": 0.1, "media": 0.5, "rapida": 1.0},
@@ -109,7 +109,7 @@ _r("wing_up", "wing", ("",), "+1 grau", "up", {"entrada": 0.3, "meio": 0.6, "sai
 _r("wing_down", "wing", ("",), "-1 grau", "down", {"entrada": -0.3, "meio": -0.6, "saida": -0.5}, "aero", {"arrasto": -1.0, "travagem": -0.2}, 2,
    why="menos asa leva o equilíbrio para a frente e dá velocidade de ponta", src="Manual p. 23: menos asa = mais sobreviragem, menos apoio, menos arrasto")
 _r("rh_f_down", "ride_height", ("lf", "rf"), "-1,5 mm", "down", {"entrada": -0.3, "meio": -0.6, "saida": -0.5}, "aero", {}, 2, amount_mm=-1.5,
-   why="frente mais baixa dá mais apoio à frente em velocidade", src="Manual p. 16 e 23: frente mais baixa = mais apoio à frente; -1,5 mm equivale a 1 grau de asa no equilíbrio")
+   why="frente mais baixa dá mais apoio à frente em velocidade", src="Manual p. 16 e 23: frente mais baixa = mais apoio à frente; menos mm = equilíbrio para a frente")
 _r("rh_f_up", "ride_height", ("lf", "rf"), "+1,5 mm", "up", {"entrada": 0.3, "meio": 0.6, "saida": 0.5}, "aero", {}, 2, amount_mm=1.5,
    why="frente mais alta tira apoio à frente em velocidade", src="Manual p. 16 e 23")
 _r("rh_r_down", "ride_height", ("lr", "rr"), "-5 mm", "down", {"entrada": 0.3, "meio": 0.6, "saida": 0.5}, "aero", {"travagem": 0.2}, 3, amount_mm=-5.0,
@@ -144,8 +144,6 @@ TITLES = {
     "lsr_r_more": "Mais extensão lenta atrás", "lsr_r_less": "Menos extensão lenta atrás",
     "hsc_less": "Menos compressão rápida (frente e trás)",
     "wing_up": "Asa traseira +1 grau", "wing_down": "Asa traseira -1 grau",
-    "rh_f_down": "Frente 1,5 mm mais baixa", "rh_f_up": "Frente 1,5 mm mais alta",
-    "rh_r_down": "Traseira 5 mm mais baixa", "rh_r_up": "Traseira 5 mm mais alta",
     "toe_f_out": "Mais divergência à frente", "toe_r_in": "Mais convergência atrás",
     "camber_f_more": "Mais cambagem negativa à frente",
     "spring_f_soft": "Molas dianteiras mais macias", "spring_r_soft": "Molas traseiras mais macias",
@@ -166,6 +164,9 @@ class Suggestion:
 
     @property
     def title(self) -> str:
+        if self.remedy.amount_mm is not None:
+            mm = self.remedy.amount_mm
+            return f"{'Frente' if self.remedy.locs[0] == 'lf' else 'Traseira'} {_mm(abs(mm))} mm mais {'baixa' if mm < 0 else 'alta'}"
         return TITLES.get(self.remedy.key, self.remedy.key)
 
 
@@ -230,6 +231,21 @@ def _extras_need(diag: Diagnosis) -> dict:
     return need
 
 
+def _do_carro(rem: Remedy, table: SetupTable, present: list) -> Remedy | None:
+    """A mesma ação com os mm que valem 1 grau de asa neste carro. None se não se sabe quanto vale ou, a baixar, até onde o jogo deixa."""
+    if rem.amount_mm is None:
+        return rem
+    eq = equivalencia(table.spec)
+    if eq is None or (rem.sense == "down" and any(table.limites(p)[0] is None for p in present)):
+        return None
+    frente = rem.locs[0] == "lf"
+    mm = math.copysign(eq[0] if frente else eq[1], rem.amount_mm)
+    asa = "-1" if (mm < 0) == frente else "+1"  # frente mais baixa ou traseira mais alta: equilíbrio para a frente, como menos asa
+    return replace(rem, amount_mm=mm, action=f"{'+' if mm > 0 else '-'}{_mm(abs(mm))} mm",
+                   src=f"{'Frente' if frente else 'Traseira'} {'+' if mm > 0 else '-'}{_mm(abs(mm))} mm equivale a asa {asa} no equilíbrio. "
+                       + table.spec["targets"]["wing_equivalence"].get("src", ""))
+
+
 def rank_remedies(diag: Diagnosis, params: dict[str, Param], table: SetupTable, used: set | None = None) -> list[Suggestion]:
     cells = _cells(diag)
     need = _extras_need(diag)
@@ -241,6 +257,9 @@ def rank_remedies(diag: Diagnosis, params: dict[str, Param], table: SetupTable, 
             pids = ["toe_front_f"]
         present = [params.get(pid) for pid in pids]
         if any(p is None or not p.adjustable for p in present):
+            continue
+        rem = _do_carro(rem, table, present)
+        if rem is None:
             continue
         score, targets, side = 0.0, [], []
         for (ph, cl), (sgn, w, sym) in cells.items():

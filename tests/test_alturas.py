@@ -180,8 +180,46 @@ def test_setup_mudado_espera_por_voltas(caso):
 
 
 def test_carro_desconhecido_mostra_mas_nao_sugere(caso):
-    c, _, _ = caso(car="McLaren 720S GT3 EVO", diag=_diag(0.0))
+    c, _, _ = caso(car="Carro Que Não Existe", diag=_diag(0.0))
     assert c["estado"] == "nao_sei" and "26,0 mm" in c["viu"][0]
+
+
+def _outro_carro(t, equivale=(-1.0, 2.0)):
+    """Como os ficheiros feitos só com o manual: sem altura mínima e sem aero_model."""
+    alvos = {"min_drag": {"wing": 1}, "max_downforce": {"wing": 11}}
+    if equivale:
+        alvos["wing_equivalence"] = dict(zip(("front_rh_mm_per_wing", "rear_rh_mm_per_wing"), equivale))
+    t.spec = {**t.spec, "targets": alvos, "params": {}}
+
+
+@pytest.mark.parametrize("graus, asa, frente, frase", [
+    (-0.2, 0, 0, "ainda não sei a altura mínima"),  # só baixar a traseira ajudava
+    (0.0, -1, 1.0, "não sei a altura mínima"),  # 1 mm, e não os 1,5 do Corvette
+])
+def test_sem_altura_minima_diz_que_nao_sabe(caso, graus, asa, frente, frase):
+    _, t, p = caso(diag=_diag(graus))
+    _outro_carro(t)
+    al = alt.ultimas(t, TRACK, alt.plataforma(alt.to_raw_dict(p)))
+    assert al["reta"]["equilibrio_pct"] is None
+    c = alt.conjunto(p, t, al, _diag(graus), None, REF)
+    assert (c["asa"], c["frente"], c["tras"]) == (asa, frente, 0) and frase in c["porque"]
+    gerar("Outro", TRACK, {}, p, t, [], aero=c)
+
+
+def test_as_sugestoes_usam_os_mm_de_cada_carro(caso):
+    from driverdna.setup.advisor import R, _do_carro
+
+    _, t, p = caso(diag=_diag(0.0))
+    por = {r.key: r for r in R if r.amount_mm is not None}
+    mm = lambda k, *pids: getattr(_do_carro(por[k], t, [p[x] for x in pids]), "amount_mm", None)
+    assert mm("rh_r_down", "ride_height_lr") == -5 and mm("rh_f_down", "ride_height_lf") == -1.5
+    assert "asa -1 " in _do_carro(por["rh_f_down"], t, [p["ride_height_lf"]]).src
+    assert "asa +1 " in _do_carro(por["rh_r_down"], t, [p["ride_height_lr"]]).src
+    _outro_carro(t)
+    assert mm("rh_r_up", "ride_height_lr") == 2 and mm("rh_f_up", "ride_height_lf") == 1
+    assert mm("rh_r_down", "ride_height_lr") is None  # sem altura mínima não se manda baixar
+    _outro_carro(t, None)
+    assert mm("rh_r_up", "ride_height_lr") is None
 
 
 def test_nao_repete_o_que_ja_correu_pior(caso):

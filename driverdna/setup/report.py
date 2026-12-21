@@ -12,6 +12,7 @@ from .calibrate import summary
 from .diagnose import CLASSES, CLASS_PT, PHASES, THR
 from .params import CORNER_PT, garage_location
 from .straights import _corner_before
+from .table import _mm, compensa_menos_asa, equivalencia
 
 US_C, OS_C, NEUTRAL = "#338ced", "#e76624", "#5f6672"
 GOOD, WARN, BAD = "#0aac23", "#fbb315", "#e5484d"
@@ -255,9 +256,11 @@ def _aero(diag, adv, spec):
     h = [_tiles(items)]
     md = t.get("max_downforce")
     if md:
+        eq = equivalencia(spec)
+        troca = (f"<li>Para mexer na asa sem mudar o equilíbrio: asa +1 com a frente −{_mm(abs(eq[0]))} mm ou a traseira +{_mm(abs(eq[1]))} mm.</li>" if eq else "")
         h.append(f"<div class='card'><b>Alvos da garagem do iRacing para este carro</b><ul class='why'>"
                  f"<li>Máximo apoio: asa {_n(md['wing'], 1)}, altura dinâmica à frente {_n(md['front_rh_mm'], 1)} mm e atrás {_n(md['rear_rh_mm'], 1)} mm (±{_n(md['tol_mm'], 1)} mm).</li>"
-                 f"<li>Para mexer na asa sem mudar o equilíbrio: asa +1 com a frente −1,5 mm ou a traseira +5 mm.</li></ul>"
+                 f"{troca}</ul>"
                  f"<div class='src'>{_e(md['src'])}. As alturas em andamento só aparecem aqui se o iRacing gravar os canais de altura ao solo neste carro.</div></div>")
     for c in adv["checks"]:
         cls = {"aviso": "warn", "sugestao": "ok"}.get(c["kind"], "")
@@ -767,7 +770,8 @@ def _wing_next(res):
             val = t
     ft = f" ({wing.value.raw} → {val.raw})" if val is not None else f" (agora {wing.value.raw})"
     return (f"Asa −1 grau{ft}",
-            f"Perdes {abs(w['gain_gap']):.0f} km/h ao longo da {where}: arrasto a mais. Com menos asa ganhas velocidade de ponta, mas tens menos apoio nas curvas rápidas. Para não mudar o equilíbrio, sobe a frente 1,5 mm ou baixa a traseira 5 mm (garagem do iRacing).")
+            f"Perdes {abs(w['gain_gap']):.0f} km/h ao longo da {where}: arrasto a mais. Com menos asa ganhas velocidade de ponta, mas tens menos apoio nas curvas rápidas."
+            + (f" Para não mudar o equilíbrio, {como}." if (como := compensa_menos_asa(table.spec)) else ""))
 
 
 def _plan(res, adv):
