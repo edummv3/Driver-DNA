@@ -255,6 +255,25 @@ def to_path_dict(params: dict[str, Param]) -> dict:
     return {p.pid: p.path for p in params.values()}
 
 
+SEPARADOR_PT = {"TiresAero": "Pneus/Aero", "Chassis": "Chassis", "Dampers": "Amortecedores"}
+SECCAO_PT = {"FrontBrakes": "Frente", "Front": "Frente", "Rear": "Trás", "LeftFront": "Frente esq.", "RightFront": "Frente dir.",
+             "LeftRear": "Trás esq.", "RightRear": "Trás dir.", "GearsDifferential": "Caixa e diferencial",
+             "InCarAdjustments": "Ajustes no carro", "AeroSettings": "Aero", "AeroBalanceCalc": "Aero"}
+
+
+def onde_pt(params: dict, pids: list) -> str:
+    """Separador e secção da garagem, em português: 'Chassis › Frente esq. e Frente dir.' (para quem tem o jogo em português)."""
+    caminhos = [p.path.split(".") for p in (params.get(x) for x in pids) if p is not None and getattr(p, "path", "")]
+    caminhos = [[t for t in c if t != "CarSetup"] for c in caminhos]
+    if not caminhos or len(caminhos[0]) < 2:
+        return ""
+    sep = SEPARADOR_PT.get(caminhos[0][0], caminhos[0][0])
+    secs = list(dict.fromkeys(SECCAO_PT.get(c[1], c[1]) for c in caminhos if len(c) > 2))
+    if len(secs) == 4 and all(" esq." in s or " dir." in s for s in secs):
+        secs = ["as 4 rodas"]
+    return " › ".join([sep, " e ".join(secs)]) if secs else sep
+
+
 def garage_location(path: str) -> str:
     """'Chassis.FrontBrakes.ArbBlades' -> 'Chassis › Front Brakes › ARB Blades' (como no ecrã da garagem)."""
     page = {"TiresAero": "Tires/Aero", "Chassis": "Chassis", "Dampers": "Dampers"}

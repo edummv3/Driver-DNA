@@ -26,6 +26,7 @@ except Exception:  # pragma: no cover
     irsdk = None
 
 OFF_TRACK, ON_TRACK = 0, 3  # irsdk.TrkLoc
+RIVAIS_MAX_S = 900.0  # só se guardam os outros carros dos últimos 15 minutos (a volta mais longa, Nordschleife, ~9 min)
 
 
 def _km(text) -> float:
@@ -44,6 +45,13 @@ def _rpm(value) -> float:
         return 0.0
 
 
+def nome_pista(wi: dict) -> str:
+    """Nome da pista com o traçado, a partir da secção WeekendInfo (igual em direto e nos ficheiros .ibt)."""
+    track = wi.get("TrackDisplayName") or wi.get("TrackName") or "?"
+    cfg = wi.get("TrackConfigName")
+    return f"{track} - {cfg}" if cfg else track
+
+
 class IRacingSource:
     """Fonte de frames do iRacing. Devolve dicts no formato comum do gravador."""
 
@@ -51,7 +59,7 @@ class IRacingSource:
 
     def __init__(self, on_setup=None):
         self.on_setup = on_setup  # chamado com (carro, parâmetros) sempre que o setup muda
-        self._rivals: list = []  # (t, carIdx, distância na volta, superfície) dos carros da mesma classe
+        self._rivals: list = []  # (t, carIdx, distância na volta, superfície) dos outros carros
         self._rival_ids: dict = {}  # carIdx -> {"car": ..., "class": ...}
         self._rival_tick = 0
         self._vars = None
@@ -101,15 +109,13 @@ class IRacingSource:
         wi = ir["WeekendInfo"] or {}
         idx = di.get("DriverCarIdx")
         me = next((d for d in di.get("Drivers", []) if d.get("CarIdx") == idx), {})
-        track = wi.get("TrackDisplayName") or wi.get("TrackName") or "?"
-        cfg = wi.get("TrackConfigName")
-        if cfg:
-            track = f"{track} - {cfg}"
+        track = nome_pista(wi)
         my_class_id = me.get("CarClassID")
         self._rival_ids = {
-            d.get("CarIdx"): {"car": d.get("CarScreenName") or "?", "class": d.get("CarClassShortName") or ""}
+            d.get("CarIdx"): {"car": d.get("CarScreenName") or "?", "class": d.get("CarClassShortName") or "",
+                             "outra_classe": d.get("CarClassID") != my_class_id}
             for d in di.get("Drivers", [])
-            if d.get("CarIdx") != idx and d.get("CarClassID") == my_class_id and not d.get("CarIsPaceCar")
+            if d.get("CarIdx") != idx and not d.get("CarIsPaceCar")
             and not d.get("IsSpectator")
         }
         car_class = me.get("CarClassShortName") or ""
@@ -230,7 +236,7 @@ class IRacingSource:
                     cond["rain_pct"] *= 100.0
                 if cond:
                     self._meta["cond"] = cond
-            # Outros carros da mesma classe, a ~10 Hz: servem de referência de velocidade em reta
+            # Outros carros, a ~10 Hz: referência de velocidade em reta e, de qualquer classe, quem te dá vácuo
             self._rival_tick += 1
             if self._rival_ids and self._rival_tick % 6 == 0 and self._meta and self._meta.get("track_length"):
                 pcts = ir["CarIdxLapDistPct"] or []
@@ -239,6 +245,10 @@ class IRacingSource:
                 for ci in self._rival_ids:
                     if ci is not None and ci < len(pcts) and pcts[ci] >= 0:
                         self._rivals.append((round(t, 3), ci, round(pcts[ci] * L, 2), surf[ci] if ci < len(surf) else -1))
+            # Na garagem ou nas boxes não fecha volta nenhuma e as amostras acumulavam-se sem fim
+            # (memória e um ficheiro enorme na volta seguinte). Uma volta nunca dura mais do que isto.
+            if self._rival_tick % 600 == 0 and self._rivals:
+                self._rivals = [r for r in self._rivals if t - RIVAIS_MAX_S <= r[0] <= t]
             # Canais extra para o setup, só se o carro os tiver
             vs = self._vars or set()
             for c, pre in (("lf", "LF"), ("rf", "RF"), ("lr", "LR"), ("rr", "RR")):

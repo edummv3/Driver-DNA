@@ -14,6 +14,7 @@
       "combustivel_l": 50,
       "consumo_l_volta": 3.40,
       "vmax_kmh": 268,
+      "vmax_sem_vacuo": false,
       "vmax_nota": "antes da 1.ª chicane, em 6.ª a ~7600 rpm; pode ter algum cone de aspiração",
       "apoio": "baixo",
       "pressoes_quente_kpa": {"lf": 184, "rf": 175, "lr": 179, "rr": 173},

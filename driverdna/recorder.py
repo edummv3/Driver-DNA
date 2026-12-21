@@ -9,6 +9,7 @@ from pathlib import Path
 from .storage import save_lap
 
 FORA_MAX_S = 1.0  # rodas fora durante menos do que isto, sem incidente, não estraga a volta
+PARADO_MS = 0.5  # abaixo disto, nas boxes ou na garagem, o carro está parado: não se guardam amostras
 
 
 class LapAssembler:
@@ -29,6 +30,7 @@ class LapAssembler:
         self.motivo = None
         self.fora_s = 0.0
         self.lap_count = 0
+        self.volta_stint = 0  # voltas desde a última passagem pelas boxes (a volta de saída é a 1)
         self.session_stamp = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
 
     def push(self, frame: dict, meta: dict):
@@ -49,6 +51,10 @@ class LapAssembler:
                 self.motivo = self.motivo or motivo
             elif self.samples:
                 self.fora_s += max(0.0, frame["t"] - self.samples[-1]["t"])
+            if motivo == "boxes" and self.samples and abs(frame.get("speed", 1.0)) < PARADO_MS:
+                # Parado nas boxes ou na garagem (pode ser uma hora): a volta já não conta e as
+                # amostras paradas só enchiam a memória e o ficheiro da volta.
+                return
         self.samples.append(frame)
 
     def _finish(self, t_cross: float, meta: dict):
@@ -61,6 +67,8 @@ class LapAssembler:
             return
         self.lap_count += 1
         motivo = self.motivo or ("fora" if self.fora_s > FORA_MAX_S else None)
+        # A app grava o dia todo: o aquecimento dos pneus conta-se desde a saída das boxes, não desde que a app abriu.
+        self.volta_stint = 1 if motivo == "boxes" else self.volta_stint + 1
         out = dict(meta)
         out.update(
             lap_time=round(lap_time, 3),
@@ -68,6 +76,8 @@ class LapAssembler:
             lap_number=int(self.current_lap),
             lap_index=self.lap_count,
             recorded_at=self.session_stamp,
+            volta_stint=self.volta_stint,
+            feita_em=datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
             samples=len(s),
         )
         if motivo:

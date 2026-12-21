@@ -39,7 +39,7 @@ def test_folha_completa_monza(tmp_path):
     table.registar(melhor)
     atual = _setup()
     table.registar(atual)
-    f = gerar(CAR, TRACK, {"track_c": 49, "wet": False}, atual, table, [_stint(melhor, [109.05, 109.07, 109.05])])
+    f = gerar(CAR, TRACK, {"track_c": 49, "wet": False}, atual, table, [_stint(melhor, [109.05, 109.07, 109.05, 109.2, 109.3, 109.1])])
     linhas = {it["nome"]: it for it in f["folha"]}
     assert linhas["Asa traseira"]["proposto"] == "7.5°"  # entre o que soltou a traseira (5,5) e o máximo (9,5)
     assert linhas["Barra estabilizadora (frente)"]["proposto"] == "6"  # o melhor stint
@@ -49,6 +49,47 @@ def test_folha_completa_monza(tmp_path):
     assert not linhas["Cambagem traseira"]["muda"]  # 2 °C: está bem
     assert all(it["confianca"] in ("alta", "média", "baixa") for it in f["folha"])
     assert f["afinacao"] and all(g["faz"] for g in f["afinacao"])
+
+
+def test_plano_escolhido_manda_na_folha(tmp_path):
+    import json
+
+    table = SetupTable(tmp_path, CAR)
+    atual = _setup(wing="5.5°", arb_r="1", spring_r="350 N/mm", camber_f="-3.8°")
+    table.registar(atual)
+    table.path.parent.mkdir(parents=True, exist_ok=True)
+    (table.path.parent / "alvo.json").write_text(json.dumps({
+        "pista": "Monza", "titulo": "Plano", "nota": "teste",
+        "valores": {"wing": "7.5°", "arb_r": "2", "spring_lr": "325 N/mm", "spring_rr": "325 N/mm",
+                    "camber_lf": "-3.5°", "camber_rf": "-3.5°", "arb_f": "5"}}), encoding="utf-8")
+    f = gerar(CAR, TRACK, {"track_c": 49}, atual, table, [])
+    m = {it["nome"]: (it["atual"], it["proposto"]) for it in f["mudancas"]}
+    assert m == {"Asa traseira": ("5.5°", "7.5°"), "Barra estabilizadora (trás)": ("1", "2"),
+                 "Molas (trás)": ("350 N/mm", "325 N/mm"), "Cambagem dianteira": ("-3.8°", "-3.5°")}
+    assert f["alvo"]["titulo"] == "Plano"
+    assert all(it["serve"] for it in f["mudancas"])  # cada mudança diz para que serve
+    assert gerar(CAR, "Spa-Francorchamps", {}, atual, table, [])["alvo"] is None  # o plano é só desta pista
+
+
+def test_pressao_nao_desce_do_minimo(tmp_path):
+    table = SetupTable(tmp_path, CAR)
+    atual = _setup()
+    table.registar(atual)
+    ref = {"pressoes_quente_kpa": {"lf": 176, "rf": 172, "lr": 175, "rr": 170}}  # pede ~6 kPa a menos
+    from driverdna.setup import setup_completo as sc
+    out = []
+    sc._pressoes(atual, table, ref, {}, out)
+    assert out[0]["proposto"] == "159 kPa" and not out[0]["muda"] and "mínimo" in out[0]["porque"]
+
+
+def test_cambagem_nao_muda_com_temperaturas_de_poucas_voltas(tmp_path):
+    table = SetupTable(tmp_path, CAR)
+    atual = _setup()
+    table.registar(atual)
+    curto = _stint(atual, [109.5, 109.6])  # só 2 voltas: o interior a 14 °C não conta ainda
+    f = gerar(CAR, TRACK, {"track_c": 47}, atual, table, [curto])
+    cam = next(it for it in f["folha"] if it["nome"] == "Cambagem dianteira")
+    assert not cam["muda"] and "só 2 voltas" in cam["porque"]
 
 
 def test_sem_voltas_nao_inventa(tmp_path):

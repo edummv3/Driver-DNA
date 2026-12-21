@@ -12,6 +12,7 @@ from .calibrate import summary
 from .diagnose import CLASSES, CLASS_PT, PHASES, THR
 from .params import CORNER_PT, garage_location
 from .straights import _corner_before
+from .table import _mm, compensa_menos_asa, equivalencia
 
 US_C, OS_C, NEUTRAL = "#338ced", "#e76624", "#5f6672"
 GOOD, WARN, BAD = "#0aac23", "#fbb315", "#e5484d"
@@ -255,9 +256,11 @@ def _aero(diag, adv, spec):
     h = [_tiles(items)]
     md = t.get("max_downforce")
     if md:
+        eq = equivalencia(spec)
+        troca = (f"<li>Para mexer na asa sem mudar o equilíbrio: asa +1 com a frente −{_mm(abs(eq[0]))} mm ou a traseira +{_mm(abs(eq[1]))} mm.</li>" if eq else "")
         h.append(f"<div class='card'><b>Alvos da garagem do iRacing para este carro</b><ul class='why'>"
                  f"<li>Máximo apoio: asa {_n(md['wing'], 1)}, altura dinâmica à frente {_n(md['front_rh_mm'], 1)} mm e atrás {_n(md['rear_rh_mm'], 1)} mm (±{_n(md['tol_mm'], 1)} mm).</li>"
-                 f"<li>Para mexer na asa sem mudar o equilíbrio: asa +1 com a frente −1,5 mm ou a traseira +5 mm.</li></ul>"
+                 f"{troca}</ul>"
                  f"<div class='src'>{_e(md['src'])}. As alturas em andamento só aparecem aqui se o iRacing gravar os canais de altura ao solo neste carro.</div></div>")
     for c in adv["checks"]:
         cls = {"aviso": "warn", "sugestao": "ok"}.get(c["kind"], "")
@@ -767,7 +770,8 @@ def _wing_next(res):
             val = t
     ft = f" ({wing.value.raw} → {val.raw})" if val is not None else f" (agora {wing.value.raw})"
     return (f"Asa −1 grau{ft}",
-            f"Perdes {abs(w['gain_gap']):.0f} km/h ao longo da {where}: arrasto a mais. Com menos asa ganhas velocidade de ponta, mas tens menos apoio nas curvas rápidas. Para não mudar o equilíbrio, sobe a frente 1,5 mm ou baixa a traseira 5 mm (garagem do iRacing).")
+            f"Perdes {abs(w['gain_gap']):.0f} km/h ao longo da {where}: arrasto a mais. Com menos asa ganhas velocidade de ponta, mas tens menos apoio nas curvas rápidas."
+            + (f" Para não mudar o equilíbrio, {como}." if (como := compensa_menos_asa(table.spec)) else ""))
 
 
 def _plan(res, adv):
@@ -863,9 +867,13 @@ def _completo_card(res):
                 if it.get("origem") in ("cerca", "por confirmar", "provável") else "")
         h.append(f"<div class='move'><div class='what'><b>{_e(it['nome'])}</b>"
                  f"<span class='from-to'>{_e(it['atual'])}<i>→</i>{_e(it['proposto'])}</span></div>{warn}"
-                 f"<p class='feel' style='margin-top:6px'>{_e(it['porque'])}</p>{conf(it['confianca'])}</div>")
+                 f"<p class='feel' style='margin-top:6px'>{_e(it['porque'])}</p>"
+                 + (f"<p class='feel' style='margin-top:4px;font-style:italic'>Para que serve: {_e(it['serve'])}</p>" if it.get("serve") else "")
+                 + f"{conf(it['confianca'])}</div>")
     b = fc.get("base")
-    if b:
+    if fc.get("alvo"):
+        h.append(f"<p class='feel' style='margin-top:10px'><b>{_e(fc['alvo']['titulo'])}</b> {_e(fc['alvo']['nota'])}</p>")
+    elif b:
         h.append(f"<p class='feel' style='margin-top:10px'>O resto vem do teu melhor stint aqui: {_lap(b['melhor'])}, "
                  f"média das voltas rápidas {_lap(b['media_top'])} ({b['n']} voltas limpas). Todos os valores já apareceram no teu jogo ou vêm da tabela de saltos.</p>")
     h.append("<details class='more' style='margin-top:12px'><summary>Folha inteira (todos os parâmetros)</summary>")
@@ -877,7 +885,9 @@ def _completo_card(res):
         val = (f"{_e(it['atual'])} <i style='font-style:normal;color:var(--quiet)'>→</i> <b>{_e(it['proposto'])}</b>" if it["muda"]
                else f"<b>{_e(it['atual'])}</b> <span class='feel'>fica</span>")
         h.append(f"<div class='vs-row'><div class='t'><span>{_e(it['nome'])}</span><span>{val}</span></div>"
-                 f"<div class='feel'>{_e(it['porque'])}</div>{conf(it['confianca'])}</div>")
+                 f"<div class='feel'>{_e(it['porque'])}</div>"
+                 + (f"<div class='feel' style='font-style:italic'>Para que serve: {_e(it['serve'])}</div>" if it.get("serve") else "")
+                 + f"{conf(it['confianca'])}</div>")
     h.append("</details>")
     if fc.get("afinacao"):
         h.append("<div class='sec'>Depois de 5 voltas limpas</div><p class='feel'>A app mede e diz qual destes grupos aplicar. "

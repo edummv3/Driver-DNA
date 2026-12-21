@@ -101,7 +101,8 @@ class Ligacao(threading.Thread):
         self.arranque: dict = {}  # o que mudar antes de sair para a pista (referência + condições)
         self._setup_atual = None
         self._arranque_t = float("-inf")
-        self._stints: tuple = (None, [], None)  # (carro, pista, voltas), stints, tabela: para a folha completa
+        self._stints: tuple = (None, [], None)  # (carro, pista, voltas, marca dos .ibt), stints, tabela: para a folha completa
+        self._decide = None  # params -> (alturas, decisão sobre asa e alturas) (engine.aero_medida)
         self._a_calcular = False
         self._parar = threading.Event()
         self._escritas: list[threading.Thread] = []
@@ -130,7 +131,11 @@ class Ligacao(threading.Thread):
 
             pl = plano(car, track, meta.get("cond") or {}, params, table)
             completo = self._completo(car, track, meta.get("cond") or {}, params)
-            mud = ([{"titulo": m["nome"], "de": m["atual"], "para": m["proposto"], "porque": m["porque"]} for m in completo["mudancas"]]
+            from .setup.params import onde_pt
+
+            mud = ([{"titulo": m["nome"], "de": m["atual"], "para": m["proposto"], "porque": m["porque"],
+                     "onde": onde_pt(params, m.get("pids", [])), "serve": m.get("serve", ""), "jogo": params[m["pids"][0]].name.split(" (")[0] if m.get("pids") and m["pids"][0] in params else ""}
+                    for m in completo["mudancas"]]
                    if completo else [{"titulo": m["titulo"], "de": m["de"], "para": m["para"], "porque": m["porque"]} for m in pl["mudancas"]])
             self.arranque = {"pista": track, "carro": car, "completo": bool(completo), "mudancas": mud,
                              "avisos": [a["txt"] for a in pl["avisos"]], "tempo": texto_tempo(pl),
@@ -141,7 +146,9 @@ class Ligacao(threading.Thread):
     def _completo(self, car: str, track: str, cond: dict, params: dict) -> dict | None:
         """A folha completa (setup_completo) com as voltas guardadas deste carro e pista.
         Ler e analisar as voltas demora: faz-se noutro fio, só quando há voltas novas, para não perder telemetria."""
-        chave = (car, track, self.voltas_guardadas)
+        from .setup import alturas
+
+        chave = (car, track, self.voltas_guardadas, alturas.marca())
         if self._stints[0] != chave and not self._a_calcular:
             self._a_calcular = True
             threading.Thread(target=self._calcula_stints, args=(chave,), daemon=True, name="folha").start()
@@ -149,24 +156,27 @@ class Ligacao(threading.Thread):
             return None
         from .setup.setup_completo import gerar
 
-        return gerar(car, track, cond, params, self._stints[2], self._stints[1])
+        aero = self._decide(params)[1] if self._decide else None
+        return gerar(car, track, cond, params, self._stints[2], self._stints[1], aero=aero)
 
     def _calcula_stints(self, chave: tuple):
-        car, track, _ = chave
-        stints, table = [], None
+        car, track, *_ = chave
+        stints, table, decide = [], None, None
         try:
-            from .setup.diagnose import analyse_stint
-            from .setup.engine import build_stints
+            from .setup.engine import aero_medida, analisa, build_stints
             from .setup.table import SetupTable
             from .storage import load_laps
 
             table = SetupTable(self.dados, car)
             stints = build_stints(load_laps(self.dados)).get((car, track), [])
-            for st in stints:
-                table.observe(st.params)
-                st.diag = analyse_stint(st.laps, L=table.spec.get("wheelbase_m", 2.7), max_rpm=table.spec.get("redline_rpm", 0))
+            analisa(stints, table)  # a tabela só muda em memória: o aprendiz da garagem é o único que a escreve
+            try:
+                decide = aero_medida(table, car, track, stints)
+            except Exception:  # sem alturas a folha continua a sair
+                traceback.print_exc()
         except Exception:
             traceback.print_exc()
+        self._decide = decide
         self._stints, self._a_calcular = (chave, stints, table), False
         self._arranque_t = float("-inf")  # o ciclo refaz o painel já com a folha
 

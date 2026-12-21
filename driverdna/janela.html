@@ -71,6 +71,8 @@ iframe{flex:1;border:0;width:100%;background:var(--pista)}
 .antes li .v{font-variant-numeric:tabular-nums;color:var(--amarelo);margin-left:10px;white-space:nowrap}
 .antes li p{font-size:15px;margin-top:3px}
 .antes li.aviso b{color:var(--ambar)}
+.antes li .onde{font-size:14px;color:var(--azul);margin-top:2px}
+.antes li .serve{font-size:14px;color:var(--calmo, #9aa4b2);margin-top:4px;font-style:italic}
 .grava{margin-top:22px;font-size:15px}.grava.on{color:var(--verde)}
 [hidden]{display:none!important}
 @media (max-width:820px){body{grid-template-columns:150px 1fr}section{padding:28px 24px}.conta b{font-size:104px}.luzes{gap:7px}.vazio{padding:40px 24px}}
@@ -165,7 +167,11 @@ function antes() {
   const itens = mud.map(m => {
     const li = document.createElement("li"), b = document.createElement("b"), v = document.createElement("span"), p = document.createElement("p");
     b.textContent = m.titulo; v.className = "v"; v.textContent = `${m.de} → ${m.para}`; p.className = "calmo"; p.textContent = m.porque;
-    li.append(b, v, p); return li;
+    li.append(b, v);
+    if (m.onde) { const o = document.createElement("p"); o.className = "onde"; o.textContent = `Na garagem: ${m.onde} › ${m.jogo || m.titulo}`; li.append(o); }
+    li.append(p);
+    if (m.serve) { const s = document.createElement("p"); s.className = "serve"; s.textContent = `Para que serve: ${m.serve}`; li.append(s); }
+    return li;
   }).concat(av.map(t => { const li = document.createElement("li"), b = document.createElement("b"); li.className = "aviso"; b.textContent = t; li.append(b); return li; }));
   if (!itens.length) { const li = document.createElement("li"); li.textContent = "Nada a mudar já: o setup está de acordo com a referência e com o tempo que faz."; itens.push(li); }
   $("#antesL").replaceChildren(...itens);
