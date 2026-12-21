@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .advisor import advise, evaluate
 from .arranque import plano
-from .diagnose import analyse_stint, centros, despistes, fit_steer, junta_despistes
+from .diagnose import analyse_stint, anuladas, centros, despistes, fit_steer, junta_anuladas, junta_despistes
 from .params import from_raw_dict
 from .table import SetupTable
 
@@ -38,7 +38,8 @@ class Stint:
 
     @property
     def start(self) -> str:
-        return min(l.meta.get("recorded_at", "") for l in self.laps)
+        # 'feita_em' é a hora de cada volta; 'recorded_at' é a hora a que o gravador (ou a app) abriu
+        return min(l.meta.get("feita_em") or l.meta.get("recorded_at", "") for l in self.laps)
 
 
 def build_stints(laps) -> dict:
@@ -75,7 +76,7 @@ def run(laps, root: Path) -> list[dict]:
         steer = fit_steer(validas, L, table.spec.get("steer_ratio")) if len(validas) >= 3 else None
         curvas = centros(validas) if len(validas) >= 3 else None
         for st in stints:
-            table.observe(st.params)
+            table.registar(st.params)  # entre stints podem ter sido vários cliques: nunca conta como um
             st.diag = analyse_stint(st.laps, L=L, max_rpm=max_rpm, steer=steer, centres=curvas)
         history = []
         for a, b in zip(stints, stints[1:]):
@@ -91,6 +92,7 @@ def run(laps, root: Path) -> list[dict]:
         arranque = plano(car, track, last.cond if last else {}, latest_setup, table)
         if last:
             junta_despistes(last.diag, fugas, len(stints[-1].laps))
+            junta_anuladas(last.diag, anuladas(stints[-1].laps, track, stints[-1].laps[0].meta.get("track_length", 0.0)))
         adv = advise(last.diag, latest_setup, table, history, arranque["mudancas"]) if last else None
         if last:
             adv["checks"] = conditions_advice(last.cond, latest_setup, table) + adv["checks"]

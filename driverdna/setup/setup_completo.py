@@ -66,6 +66,9 @@ def _vistos(table, p: Param) -> list[float]:
 
 def _valor_para(table, p: Param, alvo: float) -> tuple[str, str]:
     """O valor válido mais perto de 'alvo'. Devolve (texto, origem): 'manual'/'aprendido'/'provável', 'visto' ou 'cerca'."""
+    lo, hi = table.limites(p)
+    alvo = max(alvo, lo) if lo is not None else alvo  # nunca fora dos limites do jogo
+    alvo = min(alvo, hi) if hi is not None else alvo
     info = table.info(p)
     if info.step:
         n = int(round((alvo - p.value.num) / info.step))
@@ -81,6 +84,19 @@ def _valor_para(table, p: Param, alvo: float) -> tuple[str, str]:
     return f"{alvo:.{dec}f}{_unidade(p)}", "cerca"
 
 
+def _cliques(table, pid: str, sentido: str) -> int | None:
+    """+1 ou -1 para 'softer'/'stiffer' (barras) ou 'damping'/'undamping' (amortecedores), pelo manual do carro.
+
+    O sentido muda de carro para carro (no Corvette a barra 6 é a mais macia e 0 cliques é o máximo de
+    amortecimento). Se o ficheiro do carro não o disser, devolve None e a linha não aparece."""
+    sp = table.spec.get("params", {}).get(pid, {})
+    d = sp.get("stiffer" if sentido in ("stiffer", "softer") else "more_damping")
+    if d not in ("up", "down"):
+        return None
+    s = 1 if d == "up" else -1
+    return s if sentido in ("stiffer", "damping") else -s
+
+
 def _unidade(p: Param) -> str:
     import re
 
@@ -88,9 +104,44 @@ def _unidade(p: Param) -> str:
     return (m.group(1) + m.group(2)) if m else ""
 
 
+# Para que serve cada parâmetro, em palavras simples (o "porquê" de cada linha diz o que a mudança faz).
+SERVE = {
+    "wing": "A asa empurra a traseira contra o chão. Mais asa: traseira mais presa nas curvas rápidas, mas menos velocidade nas retas.",
+    "arb_f": "A barra da frente liga as duas rodas da frente. Mais macia (número mais alto): a frente agarra mais e o carro vira melhor; mais rígida: reage mais depressa mas sai mais de frente.",
+    "arb_r": "A barra de trás liga as duas rodas de trás. Mais rígida (número mais baixo): o carro roda mais mas a traseira solta-se mais; mais macia: traseira mais presa.",
+    "spring": "As molas seguram o peso do carro. Mais rígidas: carro mais estável e baixo nas curvas rápidas, mas com menos aderência nos corretores e nas curvas lentas.",
+    "camber": "A cambagem é a inclinação da roda vista de frente. Mais negativa ajuda a curvar; em excesso, aquece só o lado de dentro do pneu e perde aderência a travar e a acelerar.",
+    "pressure": "A pressão a frio decide a pressão a quente. Pressão a mais: o pneu fica duro e escorrega; a menos: fica mole e lento a reagir.",
+    "toe_front": "A convergência é o ângulo das rodas vistas de cima. Mais negativa: o carro vira mais depressa à entrada mas gasta e aquece mais os pneus.",
+    "toe_r": "A convergência de trás prende a traseira. Mais positiva: traseira mais estável, mas o carro roda menos e perde um pouco de velocidade.",
+    "diff_preload": "A pré-carga do diferencial decide quanto as rodas de trás rodam juntas. Mais: carro estável a acelerar mas vira pior; menos: vira melhor com o pé fora do acelerador.",
+    "diff_faces": "Os discos de fricção decidem a força com que o diferencial trava as rodas de trás uma à outra quando aceleras.",
+    "bias": "A repartição de travagem diz quanto trava a frente. Mais à frente: travagem estável mas a frente bloqueia; mais atrás: o carro roda a travar.",
+    "abs": "O ABS evita bloquear as rodas. Número mais alto: entra mais cedo.",
+    "tc": "O controlo de tração corta a potência quando as rodas de trás patinam. Número mais alto: corta mais cedo.",
+    "ride_height": "A altura ao solo muda a aerodinâmica e o equilíbrio. Frente mais baixa: mais apoio à frente.",
+    "fuel": "O combustível pesa. Para comparar tempos deve ficar sempre igual.",
+    "gear_stack": "O escalonamento da caixa decide a velocidade máxima em cada mudança.",
+    "damper": "Os amortecedores controlam a velocidade a que o carro se move nas molas. Menos cliques de compressão rápida: o carro passa melhor nos corretores.",
+}
+
+
+def para_que_serve(pid: str) -> str:
+    for k in ("toe_front", "toe_r", "ride_height", "diff_preload", "diff_faces", "gear_stack"):
+        if pid.startswith(k):
+            return SERVE[k]
+    for k in ("spring", "camber", "pressure"):
+        if pid.startswith(k):
+            return SERVE[k]
+    if pid[:3] in ("lsc", "hsc", "lsr", "hsr"):
+        return SERVE["damper"]
+    return SERVE.get(pid, "")
+
+
 def _item(tema, nome, p, proposto, porque, confianca, fonte, origem="", pids=None):
     atual = p.value.raw if p is not None and p.value else "?"
     return {"tema": tema, "nome": nome, "pids": pids or ([p.pid] if p is not None else []), "atual": atual,
+            "serve": para_que_serve((pids or [p.pid if p is not None else ""])[0]),
             "proposto": proposto, "muda": proposto.replace(" ", "") != atual.replace(" ", ""),
             "porque": porque, "confianca": confianca, "fonte": fonte, "origem": origem}
 
@@ -194,7 +245,8 @@ def _mecanica(params, table, base, med, estado, out):
             wb = (base or {}).get("wing")
             if wb is not None and wb.value.is_number and estado["asa_alvo"] < wb.value.num - 0.75:
                 pb = _com_valor(p, bp.value.raw)
-                tgt, note = table.target(pb, +1)  # +1 = mais macia neste carro (6 é a mais macia)
+                n = _cliques(table, "arb_r", "softer")
+                tgt, note = table.target(pb, n) if n else (None, "")
                 if tgt is not None:
                     alvo = tgt.raw
                     porque = (f"No teu melhor stint estava em {bp.value.raw} com asa {wb.value.raw}. Com menos asa o apoio passa para a frente, "
@@ -211,10 +263,27 @@ def _mecanica(params, table, base, med, estado, out):
         out.append(_item(tema, nome, p, alvo, porque, conf, fonte, "visto", pids))
 
 
-def _cambagem(params, table, out):
+def _mudou_depois(params, medido, pre) -> bool:
+    """As temperaturas do setup são do último stint; se já mexeste nestes valores depois disso, estão desatualizadas."""
+    if not medido:
+        return False
+    return any(medido.get(k) is not None and p.value is not None and medido[k].value is not None and medido[k].value.raw != p.value.raw
+               for k, p in params.items() if k.startswith(pre))
+
+
+VOLTAS_TEMPERATURAS = 5  # o jogo mede as temperaturas ao entrar nas boxes: com menos voltas o pneu ainda não estabilizou
+
+
+def _cambagem(params, table, out, medido=None, voltas=None):
     from .advisor import tyre_report
 
     ty = tyre_report(params, table)
+    poucas = voltas is not None and voltas < VOLTAS_TEMPERATURAS
+    if poucas:
+        ty = {"available": False}
+    if _mudou_depois(params, medido, "camber_"):
+        ty = {"available": False}
+        estava = " / ".join(dict.fromkeys(medido[k].value.raw for k in ("camber_lf", "camber_lr") if medido.get(k) is not None))
     for eixo, cs, nome in (("f", ("lf", "rf"), "dianteira"), ("r", ("lr", "rr"), "traseira")):
         ps = [params.get(f"camber_{c}") for c in cs]
         if not all(p is not None and p.value.is_number for p in ps):
@@ -237,6 +306,16 @@ def _cambagem(params, table, out):
                 alvo = media
                 porque = f"Temperaturas boas (interior {spread:.0f} °C mais quente do que o exterior)."
                 conf = "alta"
+        elif poucas:
+            alvo = media
+            porque = (f"As últimas temperaturas são de só {voltas} volta{'s' if voltas != 1 else ''}: o pneu ainda não estava estável. "
+                      f"Fica assim até fazeres pelo menos {VOLTAS_TEMPERATURAS} voltas seguidas e entrares nas boxes.")
+            conf = "alta"
+        elif medido and _mudou_depois(params, medido, "camber_"):
+            alvo = media
+            porque = (f"Já mudaste a cambagem depois das últimas voltas (estava em {estava}). Fica assim: "
+                      "a app só volta a mexer depois de ler as temperaturas das próximas voltas.")
+            conf = "alta"
         else:
             alvo = media
             porque = "Sem temperaturas do último stint: fica como está."
@@ -252,33 +331,38 @@ def _cambagem(params, table, out):
         out.append(it)
 
 
-def _pressoes(params, table, ref, out):
-    ps = [params.get(f"pressure_{c}") for c in ("lf", "rf", "lr", "rr")]
+def _pressoes(params, table, ref, cond, out):
+    """Em seco a pressão a frio fica no mínimo do jogo. A pressão a quente de referência é só informação:
+    as fontes não concordam no valor certo (150 a 184 kPa), e todas põem a pressão a frio no mínimo."""
+    cs = ("lf", "rf", "lr", "rr")
+    ps = [params.get(f"pressure_{c}") for c in cs]
     if not all(p is not None and p.value.is_number for p in ps):
         return
-    quentes = {c: params.get(f"hot_pressure_{c}") for c in ("lf", "rf", "lr", "rr")}
+    quentes = {c: params.get(f"hot_pressure_{c}") for c in cs}
     alvo = (ref or {}).get("pressoes_quente_kpa")
     atual = ps[0].value.raw if len({p.value.raw for p in ps}) == 1 else " / ".join(p.value.raw for p in ps)
-    if alvo and all(q is not None and q.value.is_number and q.value.unit == "kpa" for q in quentes.values()) \
-            and any(abs(quentes[c].value.num - p.value.num) > 0.5 for c, p in zip(("lf", "rf", "lr", "rr"), ps)):
-        dif = {c: alvo[c] - quentes[c].value.num for c in alvo}
-        pior = max(dif.values(), key=abs)
-        txt = ", ".join(f"{c.upper()} {quentes[c].value.num:.0f}" for c in ("lf", "rf", "lr", "rr"))
-        reftxt = ", ".join(f"{c.upper()} {alvo[c]}" for c in ("lf", "rf", "lr", "rr"))
-        if abs(pior) < 5:
-            out.append({**_item("Pneus e geometria", "Pressão a frio (as 4)", ps[0], ps[0].value.raw,
-                                f"A quente chegaste a {txt} kPa; a referência anda em {reftxt} kPa. Estás dentro de 5 kPa: fica.",
-                                "alta", (ref or {}).get("fonte", ""), "visto", [p.pid for p in ps]), "atual": atual})
-            return
-        delta = sum(dif.values()) / 4
-        prop, origem = _valor_para(table, ps[0], ps[0].value.num + delta)
-        out.append({**_item("Pneus e geometria", "Pressão a frio (as 4)", ps[0], prop,
-                            f"A quente chegaste a {txt} kPa; a referência anda em {reftxt} kPa.", "média",
-                            (ref or {}).get("fonte", ""), origem, [p.pid for p in ps]), "atual": atual})
+    pids = [p.pid for p in ps]
+    medido = all(q is not None and q.value.is_number and q.value.unit == "kpa" for q in quentes.values()) \
+        and any(abs(quentes[c].value.num - p.value.num) > 0.5 for c, p in zip(cs, ps))
+    info = ""
+    if medido:
+        info = " A quente chegaste a " + ", ".join(f"{c.upper()} {quentes[c].value.num:.0f}" for c in cs) + " kPa"
+        if alvo and all(c in alvo for c in cs):
+            info += "; um piloto rápido andou em " + ", ".join(f"{c.upper()} {alvo[c]}" for c in cs) + " kPa (só para comparar)"
+        info += "."
+    sp = table.spec.get("params", {}).get("pressure_lf", {})
+    lo, _ = table.limites(ps[0])
+    if (cond or {}).get("wet") or lo is None or not sp.get("seco_no_minimo"):
+        out.append({**_item("Pneus e geometria", "Pressão a frio (as 4)", ps[0], ps[0].value.raw,
+                            "Fica como está." + info, "baixa", "", "visto", pids), "atual": atual})
         return
-    out.append({**_item("Pneus e geometria", "Pressão a frio (as 4)", ps[0], ps[0].value.raw,
-                        "Sem pressões a quente do último stint: fica. Depois de 5 voltas a app compara com a referência.",
-                        "baixa", "", "visto", [p.pid for p in ps]), "atual": atual})
+    prop, origem = _valor_para(table, ps[0], lo)
+    it = _item("Pneus e geometria", "Pressão a frio (as 4)", ps[0], prop,
+               f"Em seco, nos GT3, a pressão a frio fica no mínimo que o jogo aceita ({lo:g} kPa)." + info,
+               "alta", sp.get("src", ""), origem, pids)
+    it["atual"] = atual
+    it["muda"] = any(p.value.num > lo + 1e-9 for p in ps)
+    out.append(it)
 
 
 def _fica(params, out):
@@ -336,7 +420,9 @@ def _combustivel(params, stints, out):
     f = params.get("fuel")
     if f is None or not f.value.is_number:
         return
-    usos = [l.meta.get("fuel_used") for s in stints or [] for l in s.laps if l.meta.get("fuel_used")]
+    # só voltas limpas: as de boxes têm reabastecimento (gasto negativo) ou partes paradas
+    usos = [l.meta["fuel_used"] for s in stints or [] for l in s.laps
+            if l.meta.get("valid", True) and (l.meta.get("fuel_used") or 0) > 0]
     if usos:
         c = statistics.median(usos)
         porque = (f"Gastas {_n(c, 2)} L por volta: {f.value.raw} dá ~{int(f.value.num // c)} voltas. "
@@ -347,6 +433,49 @@ def _combustivel(params, stints, out):
         porque = "Para os testes fica sempre igual, para os tempos serem comparáveis."
         conf = "média"
     out.append(_item("Combustível", "Combustível", f, f.value.raw, porque, conf, "As tuas voltas", "visto"))
+
+
+ALVO = "alvo.json"  # plano escolhido com o piloto: manda sobre a folha calculada até ser apagado
+
+
+def ler_alvo(table, track: str) -> dict | None:
+    """O plano fixo deste carro (setup/<carro>/alvo.json), se for para esta pista."""
+    import json
+    from pathlib import Path
+
+    try:
+        a = json.loads((Path(table.path).parent / ALVO).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    return a if a.get("pista") and a["pista"].lower() in (track or "").lower() and a.get("valores") else None
+
+
+def aplica_alvo(folha: list, params: dict, alvo: dict) -> None:
+    """Põe os valores do plano na folha: cada linha passa a dizer o que mudar do setup que está no carro para o plano."""
+    v, pq = alvo["valores"], alvo.get("porque", {})
+    usados = set()
+
+    def igual(pid):
+        p = params.get(pid)
+        return p is not None and p.value is not None and p.value.raw.replace(" ", "") == v[pid].replace(" ", "")
+
+    for it in folha:
+        ps = it["pids"]
+        if not ps or not all(pid in v for pid in ps):
+            continue
+        props = [v[pid] for pid in ps]
+        it["proposto"] = props[0] if len(set(props)) == 1 else " / ".join(props)
+        it["muda"] = not all(igual(pid) for pid in ps)
+        it["porque"] = next((pq[pid] for pid in ps if pid in pq), alvo.get("porque_geral", "Valor do plano."))
+        it["confianca"] = alvo.get("confianca", {}).get(ps[0], it["confianca"])
+        it["fonte"], it["origem"] = alvo.get("fonte", "Plano escolhido"), "visto"
+        usados.update(ps)
+    for pid, val in v.items():
+        p = params.get(pid)
+        if pid in usados or p is None or p.value is None or igual(pid):
+            continue
+        folha.append(_item("Suspensão", p.name, p, val, pq.get(pid, alvo.get("porque_geral", "Valor do plano.")),
+                           alvo.get("confianca", {}).get(pid, "média"), alvo.get("fonte", "Plano escolhido"), "visto"))
 
 
 def afinacao(params: dict, folha: list, table, pf: dict | None) -> list[dict]:
@@ -361,7 +490,7 @@ def afinacao(params: dict, folha: list, table, pf: dict | None) -> list[dict]:
 
     def passo(pid, n, nome=None):
         p = nova.get(pid)
-        if p is None or p.value is None:
+        if p is None or p.value is None or not n:
             return None
         tgt, note = table.target(p, n)
         if tgt is None and p.base == "wing" and p.value.is_number:
@@ -372,11 +501,9 @@ def afinacao(params: dict, folha: list, table, pf: dict | None) -> list[dict]:
         return {"nome": nome or p.name, "de": p.value.raw, "para": tgt.raw if tgt.is_number else (tgt.text or tgt.raw), "nota": note}
 
     grupos = [
-        {"se": f"A traseira foge nas curvas rápidas ({pf.get('rapidas', 'curvas rápidas')})",
-         "faz": [passo("wing", +1, "Asa"), passo("arb_r", +1, "Barra traseira (mais macia)")],
-         "porque": "Mais asa põe apoio atrás; a barra mais macia dá aderência mecânica à traseira."},
+        _foge_rapidas(nova, table, pf, passo),
         {"se": f"Sai de frente a meio das curvas ({pf.get('medias', 'curvas médias')})",
-         "faz": [passo("arb_r", -1, "Barra traseira (mais rígida)"), passo("diff_preload", -1, "Pré-carga do diferencial")],
+         "faz": [passo("arb_r", _cliques(table, "arb_r", "stiffer"), "Barra traseira (mais rígida)"), passo("diff_preload", -1, "Pré-carga do diferencial")],
          "porque": "Barra traseira mais rígida faz a traseira rodar; menos pré-carga tira subviragem com o pé fora do acelerador (manual p. 19)."},
         {"se": "A traseira escorrega ao acelerar à saída das chicanes",
          "faz": [passo("tc", +1, "Controlo de tração"), passo("diff_preload", -1, "Pré-carga do diferencial")],
@@ -384,11 +511,43 @@ def afinacao(params: dict, folha: list, table, pf: dict | None) -> list[dict]:
     ]
     if pf.get("corretores") == "altos":
         grupos.append({"se": f"O carro salta ou perde a frente nos corretores ({pf.get('lentas', 'chicanes')})",
-                       "faz": [passo("hsc_f", +3, "Compressão rápida (frente)"), passo("hsc_r", +3, "Compressão rápida (trás)")],
-                       "porque": "Menos amortecimento de compressão rápida deixa a roda subir o corretor sem levantar o carro (manual p. 20: mais cliques = menos amortecimento)."})
+                       "faz": [passo(x, 3 * (_cliques(table, x, "undamping") or 0), f"Compressão rápida ({lado})")
+                               for x, lado in (("hsc_f", "frente"), ("hsc_r", "trás"))],
+                       "porque": "Menos amortecimento de compressão rápida deixa a roda subir o corretor sem levantar o carro (manual p. 20)."})
     for g in grupos:
         g["faz"] = [x for x in g["faz"] if x]
     return [g for g in grupos if g["faz"]]
+
+
+def _foge_rapidas(nova: dict, table, pf: dict, passo) -> dict:
+    """Traseira a fugir nas curvas rápidas: é falta de apoio atrás, e acima de ~170 km/h a barra quase não conta.
+
+    Primeiro asa +1; se a asa já estiver no máximo, traseira 5 mm mais baixa (equivale a asa +1 no
+    equilíbrio, garagem do iRacing) e menos rake, que o manual diz que o Corvette prefere."""
+    se = f"A traseira foge nas curvas rápidas ({pf.get('rapidas', 'curvas rápidas')})"
+    wing = nova.get("wing")
+    md = table.spec.get("targets", {}).get("max_downforce", {}).get("wing")
+    if wing is not None and wing.value.is_number and (md is None or wing.value.num + 1 <= md + 1e-9):
+        return {"se": se, "faz": [passo("wing", +1, "Asa")],
+                "porque": "É falta de apoio atrás: mais asa põe apoio na traseira. A barra traseira não ajuda aqui, "
+                          "porque a esta velocidade quem segura o carro é a aerodinâmica."}
+    faz = []
+    for pid in ("ride_height_lr", "ride_height_rr"):
+        p = nova.get(pid)
+        if p is None or not p.value.is_number:
+            continue
+        from .table import clicks_for_amount
+
+        n, _ = clicks_for_amount(table, p, -5.0)
+        if n is None:
+            faz.append({"nome": p.name, "de": p.value.raw, "para": "5 mm mais baixa", "nota": "passo por confirmar"})
+            continue
+        tgt, note = table.target(p, n)
+        if tgt is not None:
+            faz.append({"nome": p.name, "de": p.value.raw, "para": tgt.raw, "nota": note})
+    return {"se": se, "faz": faz,
+            "porque": "A asa já está no máximo: baixar a traseira 5 mm põe o equilíbrio aerodinâmico mais atrás "
+                      "(como asa +1, garagem do iRacing) e reduz o rake, que o manual diz que o Corvette prefere."}
 
 
 def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, refs=None) -> dict:
@@ -409,17 +568,23 @@ def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, re
                       "fonte": "Manual p. 12 e 15", "origem": ""})
     _asa(params, table, pf, ref, cond, base_params, folha, estado)
     _mecanica(params, table, base_params, med, estado, folha)
-    _cambagem(params, table, folha)
-    _pressoes(params, table, ref, folha)
+    medido = stints[-1].params if stints else None  # o setup com que as temperaturas foram medidas
+    voltas = sum(1 for l in stints[-1].laps if l.meta.get("motivo") != "boxes") if stints else None
+    _cambagem(params, table, folha, medido, voltas)
+    _pressoes(params, table, ref, cond, folha)
     _caixa(params, table, last, ref, folha)
     _fica(params, folha)
     _combustivel(params, stints, folha)
+    alvo = ler_alvo(table, track)
+    if alvo:
+        aplica_alvo(folha, params, alvo)
     folha.sort(key=lambda it: ORDEM_TEMAS.index(it["tema"]) if it["tema"] in ORDEM_TEMAS else 99)
     mudancas = [it for it in folha if it["muda"]]
     tempo = tempo_esperado(ref, cond) if ref and cond else None
     return {"carro": car, "pista": track, "perfil": pf, "ref": ref, "condicoes": cond, "tempo": tempo,
             "base": {"melhor": med["melhor"], "media_top": med["media_top"], "n": med["n"], "track_c": med.get("track_c")} if med else None,
-            "folha": folha, "mudancas": mudancas, "afinacao": afinacao(params, folha, table, pf)}
+            "folha": folha, "mudancas": mudancas, "afinacao": afinacao(params, folha, table, pf),
+            "alvo": {"titulo": alvo.get("titulo", ""), "nota": alvo.get("nota", "")} if alvo else None}
 
 
 def texto(folha: dict) -> str:
@@ -461,7 +626,7 @@ def main(argv=None):
     (car, track), stints = max(grupos.items(), key=lambda kv: kv[1][-1].start)
     table = SetupTable(root, car)
     for st in stints:
-        table.observe(st.params)
+        table.registar(st.params)
         st.diag = analyse_stint(st.laps, L=table.spec.get("wheelbase_m", 2.7), max_rpm=table.spec.get("redline_rpm", 0))
     params = _latest_setup(root, table, stints[-1].params, sempre=True)
     print(texto(gerar(car, track, stints[-1].cond, params, table, stints)))

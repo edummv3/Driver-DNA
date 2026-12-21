@@ -863,9 +863,13 @@ def _completo_card(res):
                 if it.get("origem") in ("cerca", "por confirmar", "provável") else "")
         h.append(f"<div class='move'><div class='what'><b>{_e(it['nome'])}</b>"
                  f"<span class='from-to'>{_e(it['atual'])}<i>→</i>{_e(it['proposto'])}</span></div>{warn}"
-                 f"<p class='feel' style='margin-top:6px'>{_e(it['porque'])}</p>{conf(it['confianca'])}</div>")
+                 f"<p class='feel' style='margin-top:6px'>{_e(it['porque'])}</p>"
+                 + (f"<p class='feel' style='margin-top:4px;font-style:italic'>Para que serve: {_e(it['serve'])}</p>" if it.get("serve") else "")
+                 + f"{conf(it['confianca'])}</div>")
     b = fc.get("base")
-    if b:
+    if fc.get("alvo"):
+        h.append(f"<p class='feel' style='margin-top:10px'><b>{_e(fc['alvo']['titulo'])}</b> {_e(fc['alvo']['nota'])}</p>")
+    elif b:
         h.append(f"<p class='feel' style='margin-top:10px'>O resto vem do teu melhor stint aqui: {_lap(b['melhor'])}, "
                  f"média das voltas rápidas {_lap(b['media_top'])} ({b['n']} voltas limpas). Todos os valores já apareceram no teu jogo ou vêm da tabela de saltos.</p>")
     h.append("<details class='more' style='margin-top:12px'><summary>Folha inteira (todos os parâmetros)</summary>")
@@ -877,7 +881,9 @@ def _completo_card(res):
         val = (f"{_e(it['atual'])} <i style='font-style:normal;color:var(--quiet)'>→</i> <b>{_e(it['proposto'])}</b>" if it["muda"]
                else f"<b>{_e(it['atual'])}</b> <span class='feel'>fica</span>")
         h.append(f"<div class='vs-row'><div class='t'><span>{_e(it['nome'])}</span><span>{val}</span></div>"
-                 f"<div class='feel'>{_e(it['porque'])}</div>{conf(it['confianca'])}</div>")
+                 f"<div class='feel'>{_e(it['porque'])}</div>"
+                 + (f"<div class='feel' style='font-style:italic'>Para que serve: {_e(it['serve'])}</div>" if it.get("serve") else "")
+                 + f"{conf(it['confianca'])}</div>")
     h.append("</details>")
     if fc.get("afinacao"):
         h.append("<div class='sec'>Depois de 5 voltas limpas</div><p class='feel'>A app mede e diz qual destes grupos aplicar. "

@@ -26,6 +26,7 @@ except Exception:  # pragma: no cover
     irsdk = None
 
 OFF_TRACK, ON_TRACK = 0, 3  # irsdk.TrkLoc
+RIVAIS_MAX_S = 900.0  # só se guardam os outros carros dos últimos 15 minutos (a volta mais longa, Nordschleife, ~9 min)
 
 
 def _km(text) -> float:
@@ -239,6 +240,10 @@ class IRacingSource:
                 for ci in self._rival_ids:
                     if ci is not None and ci < len(pcts) and pcts[ci] >= 0:
                         self._rivals.append((round(t, 3), ci, round(pcts[ci] * L, 2), surf[ci] if ci < len(surf) else -1))
+            # Na garagem ou nas boxes não fecha volta nenhuma e as amostras acumulavam-se sem fim
+            # (memória e um ficheiro enorme na volta seguinte). Uma volta nunca dura mais do que isto.
+            if self._rival_tick % 600 == 0 and self._rivals:
+                self._rivals = [r for r in self._rivals if t - RIVAIS_MAX_S <= r[0] <= t]
             # Canais extra para o setup, só se o carro os tiver
             vs = self._vars or set()
             for c, pre in (("lf", "LF"), ("rf", "RF"), ("lr", "LR"), ("rr", "RR")):

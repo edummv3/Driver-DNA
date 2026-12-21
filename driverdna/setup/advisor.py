@@ -29,7 +29,7 @@ import numpy as np
 
 from .diagnose import CLASSES, PHASES, PHASE_PT, THR, Diagnosis, Symptom, voltas_usadas
 from .params import CORNER_PT, Param, diff, parse_value
-from .table import SetupTable, clicks_for_amount
+from .table import SetupTable, canon, clicks_for_amount
 
 PROFILE = {"mec": {"lenta": 1.0, "media": 0.7, "rapida": 0.4},
            "aero": {"lenta": 0.1, "media": 0.5, "rapida": 1.0},
@@ -402,11 +402,13 @@ def tyre_report(params: dict[str, Param], table: SetupTable) -> dict:
     for r in rows:
         name = CORNER_PT[r["c"]]
         cold = params.get(f"pressure_{r['c']}")
+        no_minimo = bool(table.spec.get("params", {}).get(canon(f"pressure_{r['c']}"), {}).get("seco_no_minimo"))
         if r["crown"] > 3:
             t, note = (table.target(cold, -1) if cold else (None, ""))
-            tips.append({"c": r["c"], "param": f"pressure_{r['c']}", "clicks": -1, "target": t, "note": note,
-                         "txt": f"Pneu {name}: o centro está {r['crown']:.0f} °C mais quente do que as bordas, sinal de pressão a mais. Baixa a pressão a frio 1 clique."})
-        elif r["crown"] < -3:
+            if note != "limite":  # no mínimo que o jogo aceita não há para onde baixar
+                tips.append({"c": r["c"], "param": f"pressure_{r['c']}", "clicks": -1, "target": t, "note": note,
+                             "txt": f"Pneu {name}: o centro está {r['crown']:.0f} °C mais quente do que as bordas, sinal de pressão a mais. Baixa a pressão a frio 1 clique."})
+        elif r["crown"] < -3 and not no_minimo:  # GT3 em seco: a pressão a frio fica no mínimo (ver ficheiro do carro)
             t, note = (table.target(cold, +1) if cold else (None, ""))
             tips.append({"c": r["c"], "param": f"pressure_{r['c']}", "clicks": 1, "target": t, "note": note,
                          "txt": f"Pneu {name}: o centro está {-r['crown']:.0f} °C mais frio do que as bordas, sinal de pressão a menos. Sobe a pressão a frio 1 clique."})
@@ -434,11 +436,9 @@ def car_checks(params: dict[str, Param], table: SetupTable, diag: Diagnosis) -> 
             pa, pb = params.get(f"{base}_{a}"), params.get(f"{base}_{b}")
             if pa and pb and pa.value.is_number and pb.value.is_number and pa.value.raw != pb.value.raw and base != "pressure":
                 out.append({"kind": "aviso", "txt": f"{pa.label}: esquerda {pa.value.raw} e direita {pb.value.raw} são diferentes. Em circuito o normal é igual dos dois lados; confirma se é de propósito.", "src": "Manual p. 18 (convergência traseira: manter esquerda = direita)"})
-    vmax = diag.speed.get("vmax_kmh") if diag else None
-    tb = t.get("downforce_by_top_speed_kmh")
-    if vmax and tb:
-        level = next(x["level"] for x in tb if vmax < x["max"])
-        out.append({"kind": "info", "txt": f"Velocidade máxima nesta pista: {vmax:.0f} km/h. Para este carro o manual indica: {level}.", "src": t.get("downforce_src", "")})
+    # O nível de apoio NÃO se decide pela tua velocidade máxima: com muita asa a velocidade baixa e a regra
+    # do manual (p. 22) mandava pôr ainda mais asa. Decide-se pelo tipo de pista (setup_completo.PERFIS)
+    # e pela velocidade de pilotos rápidos (arranque.referencia).
     gs = params.get("gear_stack")
     lim = diag.speed.get("limiter_s_per_lap") if diag else None
     if gs and lim is not None and math.isfinite(lim) and lim > 0.5:

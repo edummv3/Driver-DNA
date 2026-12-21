@@ -130,7 +130,11 @@ class Ligacao(threading.Thread):
 
             pl = plano(car, track, meta.get("cond") or {}, params, table)
             completo = self._completo(car, track, meta.get("cond") or {}, params)
-            mud = ([{"titulo": m["nome"], "de": m["atual"], "para": m["proposto"], "porque": m["porque"]} for m in completo["mudancas"]]
+            from .setup.params import onde_pt
+
+            mud = ([{"titulo": m["nome"], "de": m["atual"], "para": m["proposto"], "porque": m["porque"],
+                     "onde": onde_pt(params, m.get("pids", [])), "serve": m.get("serve", ""), "jogo": params[m["pids"][0]].name.split(" (")[0] if m.get("pids") and m["pids"][0] in params else ""}
+                    for m in completo["mudancas"]]
                    if completo else [{"titulo": m["titulo"], "de": m["de"], "para": m["para"], "porque": m["porque"]} for m in pl["mudancas"]])
             self.arranque = {"pista": track, "carro": car, "completo": bool(completo), "mudancas": mud,
                              "avisos": [a["txt"] for a in pl["avisos"]], "tempo": texto_tempo(pl),
@@ -163,7 +167,7 @@ class Ligacao(threading.Thread):
             table = SetupTable(self.dados, car)
             stints = build_stints(load_laps(self.dados)).get((car, track), [])
             for st in stints:
-                table.observe(st.params)
+                table.registar(st.params)  # só em memória: o aprendiz da garagem é o único que escreve a tabela
                 st.diag = analyse_stint(st.laps, L=table.spec.get("wheelbase_m", 2.7), max_rpm=table.spec.get("redline_rpm", 0))
         except Exception:
             traceback.print_exc()
