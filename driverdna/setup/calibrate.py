@@ -31,7 +31,7 @@ class SetupLearner:
         self.tables: dict[str, SetupTable] = {}
         self.verbose = verbose
 
-    def __call__(self, car: str, params: dict):
+    def __call__(self, car: str, params: dict, info: dict | None = None):
         t = self.tables.get(car)
         if t is None:
             t = self.tables[car] = SetupTable(self.root, car)
@@ -45,6 +45,14 @@ class SetupLearner:
         p = t.path.parent / "ultimo_setup.json"
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps({"setup": to_raw_dict(params), "paths": to_path_dict(params)}, ensure_ascii=False, indent=1), encoding="utf-8")
+        if info:
+            from .biblioteca import guarda
+
+            try:
+                if guarda(self.root, t.spec["id"], info.get("pista", ""), info, params) and self.verbose:
+                    print(f"  Setup de referência guardado: {info.get('nome')}")
+            except OSError:
+                pass  # a biblioteca nunca pode impedir a gravação
 
 
 def calibrate(root: Path):

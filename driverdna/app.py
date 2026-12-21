@@ -1,4 +1,4 @@
-"""Driver DNA - a app: uma janela com tudo (pista e relatórios).
+"""Driver DNA - a app: uma janela com tudo (o estado em pista e o setup).
 
 Abre-se pelo atalho do ambiente de trabalho (pythonw -m driverdna.app), sem
 janela de comandos. O aspeto está em janela.html, servido só para este PC
@@ -23,15 +23,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .live import Ligacao, resumo
+from .setup.report import documento, estilo
+from .ui.carro import desenha
 
 AQUI = Path(__file__).resolve().parent
 BASE = AQUI.parent
 TITULO = "Driver DNA"
 SEM_JANELA = 0x08000000  # CREATE_NO_WINDOW
-COMANDOS = {"setup": "setup", "conducao": "analisar", "exemplo": "setup-demo"}
-# Os relatórios também abrem sozinhos no browser; dentro da app ficam com as cores da janela.
-ESTILO = ("<style>:root{--bg:#151c26;--card:#1e2835;--card2:#2a3646;--ink:#eaf0f6;--quiet:#9aa9bb;--line:#2f3c4d}"
-          "body{font-family:Bahnschrift,'Segoe UI',sans-serif}.brand{display:none}.hero{background:#1e2835}</style></head>")
+COMANDOS = {"setup": "setup", "exemplo": "setup-demo"}
+BAIXA_PRIORIDADE = 0x00004000  # BELOW_NORMAL_PRIORITY_CLASS: o relatório nunca tira tempo ao simulador
+# O relatório também abre sozinho no browser; dentro da app o topo e os avisos são os da janela.
+NA_APP = "<style>.topo,.avisos{display:none}</style></head>"
 
 
 class App:
@@ -40,11 +42,11 @@ class App:
         self.lig = ligacao or Ligacao(self.dados)
         self.ocupado = ""  # relatório que está a ser feito
         self.falhou = ""
-        self.ficheiros = {"setup": self.saida / "driver-dna-setup.html", "conducao": self.saida / "driver-dna.html",
-                          "exemplo": BASE / "relatorio-demo" / "driver-dna-setup.html"}
+        self.ficheiros = {"setup": self.saida / "driver-dna-setup.html", "exemplo": BASE / "relatorio-demo" / "driver-dna-setup.html"}
         self._trinco = threading.Lock()
         self.parar = threading.Event()  # só o pedido 'sair' fecha a app; fechar a janela não pára a gravação
         self._vistas, self._res, self._ultima = -1, {}, 0.0
+        self._feito_para = None  # os dados que já tentou pôr no relatório: com o mesmo erro não insiste
 
     def _relatorio(self, tipo: str) -> dict:
         f = self.ficheiros[tipo]
@@ -52,7 +54,21 @@ class App:
             return {"existe": False}
         m = f.stat().st_mtime
         return {"existe": True, "versao": int(m), "quando": time.strftime("%d/%m às %H:%M", time.localtime(m)),
-                "antigo": tipo != "exemplo" and m < self._ultima}
+                "antigo": tipo != "exemplo" and m < self._dados_de()}
+
+    def _dados_de(self) -> float:
+        """Hora dos dados mais recentes: voltas, setup lido na garagem, ou uma versão nova da app."""
+        ficheiros = [*(self.dados / "setup").glob("*/ultimo_setup.json"), AQUI / "setup" / "report.py", AQUI / "ui" / "estilo.css"]
+        return max([self._ultima, *(f.stat().st_mtime for f in ficheiros if f.exists())])
+
+    def _atualiza_sozinho(self):
+        """Com a janela aberta, o relatório acompanha as voltas e a garagem sem ninguém pedir."""
+        if self.ocupado or not self._res.get("com_setup"):
+            return
+        r, dados = self._relatorio("setup"), self._dados_de()
+        if (not r["existe"] or r["antigo"]) and self._feito_para != dados:
+            self._feito_para = dados
+            self.pedir("relatorio/setup")
 
     def estado(self) -> dict:
         lig = self.lig
@@ -62,10 +78,14 @@ class App:
                 self._res = resumo(self.dados)
                 self._ultima = max((f.stat().st_mtime for f in self.dados.rglob("*.csv.gz")), default=0.0)
             r = self._res
+        self._atualiza_sozinho()
+        vivo = lig.arranque if lig.estado != "fechado" else {}
+        chave = f"{vivo['carro']}|{vivo['pista']}" if vivo.get("pista") else ""
         return {"estado": lig.estado, "gravar": lig.gravar, "erro": lig.erro,
                 "total": r["total"], "com_setup": r["com_setup"], "seguidas": r["seguidas"], "carro": r["carro"], "pista": r["pista"],
                 "ultimas": [{"tempo": m["lap_time"], "limpa": bool(m.get("valid")), "motivo": m.get("motivo", "")} for m in r["ultimas"]],
-                "arranque": lig.arranque if lig.estado != "fechado" else {},
+                "vivo": chave, "avisos": vivo.get("avisos", []),
+                "novo": hash(json.dumps([chave, lig.leitura, vivo.get("completo"), vivo["mudancas"], vivo.get("avisos")], default=str)) % 10**9 + 1 if chave and chave not in r["sessoes"] else 0,
                 "ocupado": self.ocupado, "falhou": self.falhou, "relatorios": {t: self._relatorio(t) for t in COMANDOS}}
 
     def pedir(self, rota: str) -> bool:
@@ -85,9 +105,10 @@ class App:
         inicio, ok = time.time(), False
         try:
             exe = Path(sys.executable).with_name("python.exe")
+            exe = exe if exe.exists() else sys.executable
             p = subprocess.run([str(exe), "-m", "driverdna", COMANDOS[tipo], "--nao-abrir", "--dados", str(self.dados), "--saida", str(self.saida)],
                                cwd=BASE, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                               creationflags=SEM_JANELA, timeout=600)
+                               creationflags=SEM_JANELA | BAIXA_PRIORIDADE if os.name == "nt" else 0, timeout=600)
             print(f"[{tipo}] saída {p.returncode}\n{p.stdout}{p.stderr}")
             f = self.ficheiros[tipo]
             ok = p.returncode == 0 and f.exists() and f.stat().st_mtime >= inicio - 2
@@ -124,13 +145,18 @@ def servidor(app: App) -> tuple[ThreadingHTTPServer, str]:
             if rota is None:
                 return
             if rota == "":
-                self._envia((AQUI / "janela.html").read_bytes(), "text/html; charset=utf-8")
+                html = (AQUI / "janela.html").read_text(encoding="utf-8").replace("/*ESTILO*/", estilo("archivo.woff2")).replace("<!--CARRO-->", desenha())
+                self._envia(html.encode("utf-8"), "text/html; charset=utf-8")
+            elif rota == "archivo.woff2":
+                self._envia((AQUI / "ui" / "archivo.woff2").read_bytes(), "font/woff2")
+            elif rota == "r/novo" and app.lig.novo:
+                self._envia(documento([app.lig.novo]).replace("</head>", NA_APP, 1).encode("utf-8"), "text/html; charset=utf-8")
             elif rota == "estado":
                 self._envia(json.dumps(app.estado(), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
             elif rota == "icone.ico":
                 self._envia((AQUI / "icone.ico").read_bytes(), "image/x-icon")
             elif rota.startswith("r/") and rota[2:] in app.ficheiros and app.ficheiros[rota[2:]].exists():
-                html = app.ficheiros[rota[2:]].read_text(encoding="utf-8").replace("</head>", ESTILO, 1)
+                html = app.ficheiros[rota[2:]].read_text(encoding="utf-8").replace("</head>", NA_APP, 1)
                 self._envia(html.encode("utf-8"), "text/html; charset=utf-8")
             else:
                 self.send_error(404)
@@ -157,7 +183,7 @@ def abrir_janela(url: str, perfil: Path) -> subprocess.Popen | None:
                      ("ProgramFiles", r"Google\Chrome\Application\chrome.exe")):
         exe = Path(os.environ.get(var, r"C:\Program Files")) / rel
         if exe.exists():
-            return subprocess.Popen([str(exe), f"--app={url}", f"--user-data-dir={perfil}", "--window-size=1180,800", "--no-first-run",
+            return subprocess.Popen([str(exe), f"--app={url}", f"--user-data-dir={perfil}", "--window-size=1240,860", "--no-first-run",
                                      "--no-default-browser-check", "--disable-background-mode", "--disable-extensions", "--disable-sync",
                                      "--disable-features=msEdgeSidebarV2,msHubApps,Translate"])
     return None

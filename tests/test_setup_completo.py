@@ -43,7 +43,8 @@ def test_folha_completa_monza(tmp_path):
     linhas = {it["nome"]: it for it in f["folha"]}
     assert linhas["Asa traseira"]["proposto"] == "7.5°"  # entre o que soltou a traseira (5,5) e o máximo (9,5)
     assert linhas["Barra estabilizadora (frente)"]["proposto"] == "6"  # o melhor stint
-    assert linhas["Barra estabilizadora (trás)"]["proposto"] == "1"  # menos asa: 1 clique mais macia que no melhor stint
+    # menos asa, mas sem prova na telemetria de que a traseira foge: a barra fica como no melhor stint
+    assert linhas["Barra estabilizadora (trás)"]["proposto"] == "0"
     assert linhas["Molas (trás)"]["proposto"] == "325 N/mm"  # valor já visto no jogo
     assert linhas["Cambagem dianteira"]["proposto"] == "-3.5°"  # 14 °C de diferença -> 3 cliques menos negativa
     assert not linhas["Cambagem traseira"]["muda"]  # 2 °C: está bem

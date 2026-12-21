@@ -48,7 +48,14 @@ def test_arranque_nao_segue_a_pressao_a_quente_de_um_video(tmp_path):
 
 
 def test_arranque_poe_a_pressao_no_minimo(tmp_path):
+    from driverdna.setup import biblioteca
+
     table = SetupTable(tmp_path, CAR)
+    # sem exemplos não há prova: não mexe
+    assert not [m for m in plano(CAR, TRACK, {"track_c": 30, "wet": False}, _setup(pressao="165 kPa"), table, REF)["mudancas"]
+                if m["id"].startswith("pressao")]
+    biblioteca.guarda(tmp_path, table.spec["id"], TRACK, {"nome": "iracing_sprint.sto", "modificado": 0}, _setup())
+    (table.path.parent / "pneus_medidos.json").unlink(missing_ok=True)
     pl = plano(CAR, TRACK, {"track_c": 30, "wet": False}, _setup(pressao="165 kPa"), table, REF)
     pr = [m for m in pl["mudancas"] if m["id"].startswith("pressao")]
     assert pr and all("159" in m["para"] for m in pr)

@@ -198,6 +198,11 @@ def _conditions_check(ev: dict, ca: dict, cb: dict):
         ev.pop("revert", None)  # com condições diferentes não se manda reverter: repete-se o teste
 
 
+def _fora(v: float, quer: list, outro: list) -> bool:
+    """Se o valor está para o lado errado da gama. Nem todos os carros contam no mesmo sentido (no Mercedes a chuva é 1 a 5)."""
+    return v < quer[0] if quer[0] > (outro or [0])[0] else v > quer[1]
+
+
 def conditions_advice(cond: dict, params: dict, table) -> list[dict]:
     """Verificações ligadas ao tempo: chuva e temperatura (manual p. 12, 15 e 22)."""
     out = []
@@ -220,13 +225,13 @@ def conditions_advice(cond: dict, params: dict, table) -> list[dict]:
             out.append({"kind": "aviso", "txt": f"A pista está molhada e tens pneus {tyre.value.raw}. Para chuva, muda o tipo de pneu para Wet.", "src": "Manual p. 12"})
         for pid, name in (("abs", "ABS"), ("tc", "controlo de tração")):
             p, sp = params.get(pid), spec.get(pid, {})
-            if p and p.value.is_number and "wet" in sp and p.value.num < sp["wet"][0]:
+            if p and p.value.is_number and "wet" in sp and _fora(p.value.num, sp["wet"], sp.get("dry")):
                 out.append({"kind": "sugestao", "txt": f"Com chuva o manual recomenda o {name} entre {sp['wet'][0]} e {sp['wet'][1]}; tens {p.value.raw}.", "src": sp.get("src", "")})
     else:
         for pid, name in (("abs", "ABS"), ("tc", "controlo de tração")):
             p, sp = params.get(pid), spec.get(pid, {})
-            if p and p.value.is_number and "dry" in sp and p.value.num > sp["dry"][1]:
-                out.append({"kind": "aviso", "txt": f"Pista seca com o {name} em {p.value.raw}: o manual recomenda {sp['dry'][0]} a {sp['dry'][1]} em seco (7 a 11 é para chuva).", "src": sp.get("src", "")})
+            if p and p.value.is_number and "dry" in sp and _fora(p.value.num, sp["dry"], sp.get("wet", [99])):
+                out.append({"kind": "aviso", "txt": f"Pista seca com o {name} em {p.value.raw}: o manual recomenda {sp['dry'][0]} a {sp['dry'][1]} em seco" + (f" ({sp['wet'][0]} a {sp['wet'][1]} é para chuva)." if "wet" in sp else "."), "src": sp.get("src", "")})
     if trk is not None and trk >= 40 and not cond.get("wet"):
         out.append({"kind": "info", "txt": f"Pista quente ({trk:.0f} °C): os pneus aquecem e ganham pressão mais depressa e escorregam mais. "
                     "Vê as pressões a quente no separador Pneus. Com calor, o manual diz que compensa mais apoio aerodinâmico.",

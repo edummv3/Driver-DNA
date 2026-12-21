@@ -51,7 +51,7 @@ def resumo(dados: Path) -> dict:
         except (OSError, ValueError):
             continue
     metas.sort(key=lambda m: (m.get("recorded_at", ""), m.get("lap_index", 0)))
-    out = {"total": len(metas), "com_setup": sum(1 for m in metas if m.get("setup")), "seguidas": 0,
+    out = {"sessoes": sorted({f"{m.get('car', '?')}|{m.get('track', '?')}" for m in metas if m.get("setup")}), "total": len(metas), "com_setup": sum(1 for m in metas if m.get("setup")), "seguidas": 0,
            "carro": "", "pista": "", "ultimas": metas[-5:][::-1]}
     if metas:
         u = metas[-1]
@@ -70,8 +70,8 @@ class _Aprendiz(SetupLearner):
         super().__init__(root, verbose=False)
         self.ligacao = ligacao
 
-    def __call__(self, car: str, params: dict):
-        super().__call__(car, params)
+    def __call__(self, car: str, params: dict, info: dict | None = None):
+        super().__call__(car, params, info)
         t, lig, hora = self.tables[car], self.ligacao, time.strftime("%H:%M:%S")
         lig.carro = car
         lig.parametros = parametros(t, params)
@@ -99,6 +99,7 @@ class Ligacao(threading.Thread):
         self.voltas_guardadas = 0  # sobe a cada volta escrita em disco
         self.erro = ""
         self.arranque: dict = {}  # o que mudar antes de sair para a pista (referência + condições)
+        self.novo: dict = {}  # o mesmo, no formato do relatório: serve para um carro ou pista ainda sem voltas
         self._setup_atual = None
         self._arranque_t = float("-inf")
         self._stints: tuple = (None, [], None)  # (carro, pista, voltas, marca dos .ibt), stints, tabela: para a folha completa
@@ -137,6 +138,9 @@ class Ligacao(threading.Thread):
                      "onde": onde_pt(params, m.get("pids", [])), "serve": m.get("serve", ""), "jogo": params[m["pids"][0]].name.split(" (")[0] if m.get("pids") and m["pids"][0] in params else ""}
                     for m in completo["mudancas"]]
                    if completo else [{"titulo": m["titulo"], "de": m["de"], "para": m["para"], "porque": m["porque"]} for m in pl["mudancas"]])
+            from .setup.report import sem_voltas
+
+            self.novo = sem_voltas(car, track, pl["condicoes"], params, table, pl, completo)
             self.arranque = {"pista": track, "carro": car, "completo": bool(completo), "mudancas": mud,
                              "avisos": [a["txt"] for a in pl["avisos"]], "tempo": texto_tempo(pl),
                              "fonte": (pl.get("ref") or {}).get("fonte", "")}

@@ -131,7 +131,9 @@ class SentidoDosCliques(unittest.TestCase):
                                              "Front": {"HighSpeedCompressionDamping": "5 clicks"}}})
             outro.registar(params)
             for g in afinacao(params, [], outro, {"corretores": "altos"}):
-                self.assertFalse(any("Barra traseira" in x["nome"] or "Compressão" in x["nome"] for x in g["faz"]))
+                for x in g["faz"]:  # sem saber o sentido diz-se o efeito, nunca um valor
+                    if "Barra traseira" in x["nome"] or "Compressão" in x["nome"]:
+                        self.assertIn(x["para"], ("mais rígida", "mais macia", "menos amortecimento"))
 
 
 class Combustivel(unittest.TestCase):

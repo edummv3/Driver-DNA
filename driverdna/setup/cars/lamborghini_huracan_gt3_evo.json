@@ -1,0 +1,81 @@
+{
+  "id": "lamborghini_huracan_gt3_evo",
+  "name": "Lamborghini Huracán GT3 EVO",
+  "match": [
+    "huracan gt3",
+    "huracán gt3"
+  ],
+  "class": "GT3",
+  "wheelbase_m": 2.645,
+  "redline_rpm": 8500,
+  "manual": {
+    "title": "iRacing - Lamborghini Huracán GT3 EVO User Manual",
+    "url": "https://s100.iracing.com/wp-content/uploads/2024/07/UM-Lamborghini-Huracan-GT3-Evo-V3.pdf"
+  },
+  "fonte": "Gerado a 21/12/2026 a partir do manual oficial. Os sentidos e limites vêm do manual; o que diz 'por confirmar' a app trata como desconhecido.",
+  "notes": [
+    "Faltam para a sugestão de asa e alturas: targets.aero_model.ref (calculadora aerodinâmica do jogo) e a altura mínima de cada eixo (garagem)."
+  ],
+  "params": {
+    "arb_f": {
+      "stiffer": "up",
+      "src": "Manual: lâminas de 1-1 (mais macia) a 3-3 (mais rígida), 6 opções"
+    },
+    "arb_r": {
+      "stiffer": "up",
+      "src": "Manual: lâminas de 1-1 (mais macia) a 3-3 (mais rígida)"
+    },
+    "abs": {
+      "dry": [
+        1,
+        6
+      ],
+      "wet": [
+        7,
+        11
+      ],
+      "src": "Manual: 1-6 seco, 7-11 chuva",
+      "step": 1
+    },
+    "tc": {
+      "dry": [
+        1,
+        6
+      ],
+      "wet": [
+        7,
+        11
+      ],
+      "src": "Manual: 1-6 seco, 7-11 chuva",
+      "step": 1
+    },
+    "gear_stack": {
+      "src": "Manual: 6.ª FIA (maioria das pistas) ou IMSA Daytona"
+    }
+  },
+  "targets": {
+    "cross_weight_pct": {
+      "value": 50.0,
+      "src": "Manual: 50,0% é em geral o ideal em circuitos"
+    },
+    "max_downforce": {
+      "wing": 12,
+      "front_rh_mm": 40.0,
+      "rear_rh_mm": 62.0,
+      "tol_mm": 2.5,
+      "src": "Manual (Setup Tips): configuração de máximo apoio, alturas dinâmicas. Manual oficial do iRacing; confirmar na garagem do jogo (no Corvette o texto do jogo era mais recente que o manual)."
+    },
+    "min_drag": {
+      "wing": 2,
+      "front_rh_mm": 17.5,
+      "rear_rh_mm": 17.5,
+      "tol_mm": 2.5,
+      "src": "Manual (Setup Tips): configuração de arrasto mínimo. Manual oficial do iRacing; confirmar na garagem do jogo (no Corvette o texto do jogo era mais recente que o manual)."
+    },
+    "wing_equivalence": {
+      "front_rh_mm_per_wing": -1.2,
+      "rear_rh_mm_per_wing": 3.6,
+      "src": "Manual: asa +1 equilibra-se com a frente -1.2 mm OU a traseira +3.6 mm. Manual oficial do iRacing; confirmar na garagem do jogo (no Corvette o texto do jogo era mais recente que o manual)."
+    }
+  }
+}

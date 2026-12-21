@@ -154,7 +154,20 @@ CATALOGUE = [
     ("hsc", r"highspeedcompression(damping)?", "axle", True, "Amortecedores", "Compressão rápida"),
     ("lsr", r"lowspeedrebound(damping)?", "axle", True, "Amortecedores", "Extensão lenta"),
     ("hsr", r"highspeedrebound(damping)?", "axle", True, "Amortecedores", "Extensão rápida"),
+    # Ajustes que outros carros têm (monolugares, protótipos, carros de base)
+    ("front_flap", r"front(flap|wing)(angle|setting)|frontflap", "car", True, "Aerodinâmica", "Asa dianteira"),
+    ("gurney", r".*(gurney|wicker).*", "car", True, "Aerodinâmica", "Gurney"),
+    ("perch", r"springperchoffset", "corner", True, "Suspensão", "Posição do prato da mola"),
+    ("pushrod", r"pushrodlength(offset)?", "axle", True, "Alturas", "Comprimento do pushrod"),
+    ("third_spring", r"(heave|third)spring(rate)?", "axle", True, "Suspensão", "Terceira mola"),
+    ("torsion_od", r"torsionbar(od|diameter)", "corner", True, "Suspensão", "Diâmetro da barra de torção"),
+    ("torsion_turns", r"torsionbarturns", "corner", True, "Suspensão", "Voltas da barra de torção"),
+    ("caster", r"caster", "corner", True, "Geometria", "Caster"),
+    ("bump_stiff", r"(bump|comp(ression)?)(stiffness|damping|setting)?", "axle", True, "Amortecedores", "Compressão"),
+    ("rebound", r"rebound(stiffness|damping|setting)?", "axle", True, "Amortecedores", "Extensão"),
 ]
+# O que a garagem mostra e não se ajusta (contas do jogo e leituras).
+LEITURA = re.compile(r"defl|weight|downforce|balance|atspeed|temps|hot|tread|^ld$|ratio$|speed(in|at)", re.I)
 IGNORE = re.compile(r"updatecount|displaypage|weightpenalty|poweradjust|notes?$|lasttemps?$", re.I)
 
 
@@ -207,6 +220,7 @@ def identify(flat: dict) -> dict[str, Param]:
         if IGNORE.search(leaf):
             continue
         sect_kind, loc = _location(tokens[:-1])
+        achou = False
         for base, rx, where, adj, theme, label in CATALOGUE:
             if not re.fullmatch(rx, leaf):
                 continue
@@ -225,6 +239,7 @@ def identify(flat: dict) -> dict[str, Param]:
                     continue
             else:
                 loc_use = ""
+            achou = True
             pid = f"{base}_{loc_use}" if loc_use else base
             if pid in out:  # p.ex. asa repetida na calculadora aerodinâmica: fica a do chassis
                 if not ("aero" in out[pid].path.lower() and "aero" not in path.lower()):
@@ -232,7 +247,20 @@ def identify(flat: dict) -> dict[str, Param]:
             out[pid] = Param(pid=pid, base=base, path=path, label=label, theme=theme,
                              adjustable=adj, loc=loc_use, value=parse_value(raw))
             break
+        if not achou and str(raw).strip() and not LEITURA.search(leaf):
+            # Ajuste que a app não conhece: aparece na folha, mas não entra em contas nem na impressão digital do setup.
+            pid = EXTRA + ".".join(tokens)
+            out[pid] = _extra(pid, path, raw)
     return out
+
+
+EXTRA = "extra:"
+
+
+def _extra(pid: str, path: str, raw) -> Param:
+    nome = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", pid[len(EXTRA):].split(".")[-1])
+    loc = _location(pid[len(EXTRA):].split(".")[:-1])[1]
+    return Param(pid=pid, base="extra", path=path, label=nome, theme="Outros", adjustable=False, loc=loc, value=parse_value(raw))
 
 
 def read_setup(car_setup_yaml: dict) -> dict[str, Param]:
@@ -295,6 +323,9 @@ def from_raw_dict(raw: dict, paths: dict | None = None) -> dict[str, Param]:
     """Reconstrói os Param a partir do formato guardado nas voltas."""
     out = {}
     for pid, txt in (raw or {}).items():
+        if pid.startswith(EXTRA):
+            out[pid] = _extra(pid, (paths or {}).get(pid, pid[len(EXTRA):]), txt)
+            continue
         head, _, tail = pid.rpartition("_")
         base, loc = (head, tail) if head and tail in ("lf", "rf", "lr", "rr", "f", "r") else (pid, "")
         entry = next((c for c in CATALOGUE if c[0] == base), None)

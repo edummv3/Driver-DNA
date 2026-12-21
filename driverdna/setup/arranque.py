@@ -90,7 +90,7 @@ def _asa(params, table, ref, out):
     })
 
 
-def _pressoes(params, table, ref, out):
+def _pressoes(params, table, ref, out, exemplos=None):
     """Pista seca: a pressão a frio dos GT3 fica no mínimo que o jogo aceita (159 kPa no Corvette).
 
     As fontes não concordam na pressão a quente certa (150 a 184 kPa), por isso a pressão a quente
@@ -104,11 +104,17 @@ def _pressoes(params, table, ref, out):
         lo, _ = table.limites(frio[0])
         if lo is None or not sp.get("seco_no_minimo") or max(f.value.num for f in frio) <= lo + 1e-9:
             continue
+        # Só com prova: os setups de referência desta pista usam o mínimo (sem exemplos não se mexe).
+        from .biblioteca import intervalo
+
+        iv = intervalo(exemplos or [], frio[0].pid, frio[0].value.unit)
+        if iv is None or iv["max"] > lo + 1e-9:
+            continue
         info = table.info(frio[0])
         n = -int(round((frio[0].value.num - lo) / info.step)) if info.step else None
         tgt, note = _move(table, frio[0], n)
         quente = [params.get(f"hot_pressure_{c}") for c in cs]
-        porque = f"Em seco, nos GT3, a pressão a frio fica no mínimo que o jogo aceita ({lo:g} kPa): é o que todos os guias fazem."
+        porque = f"Os {iv['n']} setups de referência desta pista usam o mínimo que o jogo aceita ({lo:g} kPa)."
         if all(q and q.value.is_number and q.value.unit == "kpa" for q in quente) and all(c in alvo for c in cs) \
                 and any(abs(q.value.num - f.value.num) >= 0.5 for q, f in zip(quente, frio)):
             porque += (f" Para informação: a quente chegaste a {sum(q.value.num for q in quente) / 2:.0f} kPa; "
@@ -190,7 +196,12 @@ def plano(car: str, track: str, cond: dict, params: dict, table, refs: list[dict
     if not cond.get("wet"):
         _asa(params, table, ref, mud)
         if pneus_novos(params, table):
-            _pressoes(params, table, ref, mud)
+            exemplos = []
+            if getattr(table, "path", None) is not None and table.spec.get("id"):
+                from .biblioteca import carrega
+
+                exemplos = carrega(Path(table.path).parent.parent.parent, table.spec["id"], track)
+            _pressoes(params, table, ref, mud, exemplos)
             _cambagem(params, table, mud)
     avisos = [c for c in conditions_advice(cond, params, table) if c["kind"] in ("aviso", "sugestao")] if cond else []
     tempo = tempo_esperado(ref, cond) if ref else None

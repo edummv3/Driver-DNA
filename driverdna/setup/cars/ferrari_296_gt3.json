@@ -1,0 +1,136 @@
+{
+  "id": "ferrari_296_gt3",
+  "name": "Ferrari 296 GT3",
+  "match": [
+    "ferrari 296 gt3"
+  ],
+  "class": "GT3",
+  "wheelbase_m": 2.66,
+  "redline_rpm": 8000,
+  "manual": {
+    "title": "iRacing - Ferrari 296 GT3 User Manual",
+    "url": "https://s100.iracing.com/wp-content/uploads/2024/06/Ferrari-296-GT3-V4.pdf"
+  },
+  "fonte": "Gerado a 21/12/2026 a partir do manual oficial. Os sentidos e limites vêm do manual; o que diz 'por confirmar' a app trata como desconhecido.",
+  "notes": [
+    "Faltam para a sugestão de asa e alturas: targets.aero_model.ref (calculadora aerodinâmica do jogo) e a altura mínima de cada eixo (garagem)."
+  ],
+  "params": {
+    "arb_f": {
+      "stiffer": "up",
+      "src": "Manual: valores mais altos = mais rígida (mais subviragem); gama por confirmar na garagem"
+    },
+    "arb_r": {
+      "stiffer": "up",
+      "src": "Manual: valores mais altos = mais rígida"
+    },
+    "lsc_f": {
+      "min": 0,
+      "max": 11,
+      "step": 1,
+      "more_damping": "up",
+      "src": "Manual: 0 = mínimo amortecimento, 11 = máximo"
+    },
+    "lsc_r": {
+      "min": 0,
+      "max": 11,
+      "step": 1,
+      "more_damping": "up",
+      "src": "Manual: 0 = mínimo amortecimento, 11 = máximo"
+    },
+    "lsr_f": {
+      "min": 0,
+      "max": 11,
+      "step": 1,
+      "more_damping": "up",
+      "src": "Manual: 0 = mínimo amortecimento, 11 = máximo"
+    },
+    "lsr_r": {
+      "min": 0,
+      "max": 11,
+      "step": 1,
+      "more_damping": "up",
+      "src": "Manual: 0 = mínimo amortecimento, 11 = máximo"
+    },
+    "hsc_f": {
+      "min": 0,
+      "max": 11,
+      "step": 1,
+      "more_damping": "up",
+      "src": "Manual: 0 = mínimo amortecimento, 11 = máximo"
+    },
+    "hsc_r": {
+      "min": 0,
+      "max": 11,
+      "step": 1,
+      "more_damping": "up",
+      "src": "Manual: 0 = mínimo amortecimento, 11 = máximo"
+    },
+    "hsr_f": {
+      "min": 0,
+      "max": 11,
+      "step": 1,
+      "more_damping": "up",
+      "src": "Manual: 0 = mínimo amortecimento, 11 = máximo"
+    },
+    "hsr_r": {
+      "min": 0,
+      "max": 11,
+      "step": 1,
+      "more_damping": "up",
+      "src": "Manual: 0 = mínimo amortecimento, 11 = máximo"
+    },
+    "abs": {
+      "dry": [
+        2,
+        7
+      ],
+      "wet": [
+        8,
+        12
+      ],
+      "src": "Manual: 2-7 seco, 8-12 chuva; 1 desliga",
+      "step": 1
+    },
+    "tc": {
+      "dry": [
+        2,
+        7
+      ],
+      "wet": [
+        8,
+        12
+      ],
+      "src": "Manual: 2-7 seco, 8-12 chuva; 1 desliga",
+      "step": 1
+    },
+    "gear_stack": {
+      "src": "Manual: FIA é a base para quase todas as pistas"
+    }
+  },
+  "targets": {
+    "cross_weight_pct": {
+      "value": 50.0,
+      "src": "Manual: 50,0% é em geral o ideal em circuitos"
+    },
+    "max_downforce": {
+      "wing": 10,
+      "front_rh_mm": 37.5,
+      "rear_rh_mm": 58.5,
+      "tol_mm": 2.5,
+      "src": "Manual (Setup Tips): configuração de máximo apoio, alturas dinâmicas. Manual oficial do iRacing; confirmar na garagem do jogo (no Corvette o texto do jogo era mais recente que o manual)."
+    },
+    "min_drag": {
+      "wing": -2,
+      "front_rh_mm": 17.5,
+      "rear_rh_mm": 17.5,
+      "tol_mm": 2.5,
+      "src": "Manual (Setup Tips): configuração de arrasto mínimo. Manual oficial do iRacing; confirmar na garagem do jogo (no Corvette o texto do jogo era mais recente que o manual)."
+    },
+    "wing_equivalence": {
+      "front_rh_mm_per_wing": -1.0,
+      "rear_rh_mm_per_wing": 3.0,
+      "src": "Manual: asa +1 equilibra-se com a frente -1 mm OU a traseira +3 mm. Manual oficial do iRacing; confirmar na garagem do jogo (no Corvette o texto do jogo era mais recente que o manual)."
+    }
+  }
+}

@@ -155,8 +155,16 @@ class IRacingSource:
                 self._meta["setup"] = to_raw_dict(params)
                 self._meta["setup_hash"] = setup_hash(params)
                 self._meta["setup_paths"] = to_path_dict(params)
+                # Nome do ficheiro de setup carregado e se já foi mexido: um setup tal como veio do ficheiro
+                # (oficial do iRacing, comprado ou partilhado) fica na biblioteca de exemplos.
+                info = {"nome": di.get("DriverSetupName") or "", "modificado": di.get("DriverSetupIsModified", 1),
+                        "pista": track}
+                self._meta["setup_nome"] = info["nome"]
                 if self.on_setup:
-                    self.on_setup(self._meta["car"], params)
+                    try:
+                        self.on_setup(self._meta["car"], params, info)
+                    except TypeError:  # quem recebe ainda não conhece o 3.º argumento
+                        self.on_setup(self._meta["car"], params)
         except Exception as exc:  # o gravador nunca pára por causa do setup
             print(f"  (aviso: não consegui ler o setup: {exc})")
 
