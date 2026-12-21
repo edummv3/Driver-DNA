@@ -13,7 +13,7 @@
   },
   "fonte": "Gerado a 21/12/2026 a partir do manual oficial. Os sentidos e limites vêm do manual; o que diz 'por confirmar' a app trata como desconhecido.",
   "notes": [
-    "Faltam para a sugestão de asa e alturas: targets.aero_model.ref (calculadora aerodinâmica do jogo) e a altura mínima de cada eixo (garagem)."
+    "Faltam para a sugestão de asa e alturas: targets.aero_model.ref (calculadora aerodinâmica do jogo) e a altura mínima da frente (garagem)."
   ],
   "params": {
     "arb_f": {
@@ -106,6 +106,12 @@
     },
     "gear_stack": {
       "src": "Manual: FIA é a base para quase todas as pistas"
+    },
+    "ride_height_lr": {
+      "min": 50.0,
+      "max": 92.5,
+      "unit": "mm",
+      "src": "Manual Ferrari 296 GT3 V4: altura traseira mínima legal 50,0 mm, máxima 92,5 mm; notas iRacing 2024 S3 (classe GT3): 'Minimum ride heights of exactly 50.0 mm are now accepted'. Sem alterações encontradas nas notas até 2027 S1 Patch 1."
     }
   },
   "targets": {

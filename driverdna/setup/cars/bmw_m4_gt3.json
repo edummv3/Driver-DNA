@@ -13,7 +13,8 @@
   },
   "fonte": "Gerado a 21/12/2026 a partir do manual oficial. Os sentidos e limites vêm do manual; o que diz 'por confirmar' a app trata como desconhecido.",
   "notes": [
-    "Faltam para a sugestão de asa e alturas: targets.aero_model.ref (calculadora aerodinâmica do jogo) e a altura mínima de cada eixo (garagem)."
+    "Faltam para a sugestão de asa e alturas: targets.aero_model.ref (calculadora aerodinâmica do jogo) e a altura mínima da frente (garagem).",
+    "Desde 2025 S4 o BMW M4 GT3 EVO tem alturas ajustáveis diretamente (sem perch offset); o manual V3 é anterior."
   ],
   "params": {
     "arb_f": {
@@ -103,6 +104,12 @@
       ],
       "src": "Manual: 1-6 seco, 7-11 chuva",
       "step": 1
+    },
+    "ride_height_lr": {
+      "min": 50.0,
+      "max": 95.0,
+      "unit": "mm",
+      "src": "Manual BMW M4 GT3 V3: altura traseira mínima legal 50,0 mm, máxima 95,0 mm; notas iRacing 2024 S3 (classe GT3): 'Minimum ride heights of exactly 50.0 mm are now accepted'. Sem alterações encontradas nas notas até 2027 S1 Patch 1."
     }
   },
   "targets": {
