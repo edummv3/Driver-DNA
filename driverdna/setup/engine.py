@@ -82,7 +82,7 @@ def aero_medida(table, car: str, track: str, stints: list, pastas=None):
     from . import alturas as alt
     from .arranque import referencia
     from .params import to_raw_dict
-    from .straights import compare
+    from .straights import compare, vmax_sem_vacuo
 
     alt.atualiza(table, car, pastas)
     ref = referencia(car, track)
@@ -91,7 +91,10 @@ def aero_medida(table, car: str, track: str, stints: list, pastas=None):
         atual = alt.plataforma(to_raw_dict(params))
         # o equilíbrio e a velocidade na reta têm de ser do setup que está no carro
         st = next((s for s in reversed(stints) if s.diag is not None and alt.igual(alt.plataforma(to_raw_dict(s.params)), atual)), None)
-        retas = compare([l for l in st.laps if l.meta.get("valid", True)], st.laps[0].meta.get("track_length", 0), car) if st else None
+        retas = None
+        if st:
+            limpas, comp = [l for l in st.laps if l.meta.get("valid", True)], st.laps[0].meta.get("track_length", 0)
+            retas = {**compare(limpas, comp, car), "vmax_sem_vacuo": vmax_sem_vacuo(limpas, comp)}
         al = alt.ultimas(table, track, atual)
         return al, alt.conjunto(params, table, al, st.diag if st else None, retas, ref, stints)
 

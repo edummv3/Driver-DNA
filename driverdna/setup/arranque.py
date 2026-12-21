@@ -70,7 +70,7 @@ def _asa(params, table, ref, out):
     md, mdr = t.get("max_downforce", {}), t.get("min_drag", {})
     if not (wing and wing.value.is_number and md.get("wing") and mdr.get("wing") is not None):
         return
-    vref = ref.get("vmax_kmh") if ref else None
+    vref = ref.get("vmax_kmh") if ref and ref.get("vmax_sem_vacuo") else None  # com vácuo a velocidade engana
     baixo = (ref or {}).get("apoio") == "baixo" or (vref is not None and vref >= 265)
     if not baixo:
         return

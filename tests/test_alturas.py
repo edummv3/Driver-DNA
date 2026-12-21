@@ -102,7 +102,7 @@ def _diag(graus=0.0, vmax=263.0, sintoma=None):
     return SimpleNamespace(symptoms=s, balance={("meio", "rapida"): graus}, speed={"vmax_kmh": vmax})
 
 
-REF = {"vmax_kmh": 268}
+REF = {"vmax_kmh": 268, "vmax_sem_vacuo": True}
 
 
 @pytest.fixture
@@ -132,6 +132,29 @@ def test_sem_motivo_na_telemetria_nao_muda(caso):
     c, _, _ = caso(diag=_diag(0.0, vmax=267))
     assert c["estado"] == "fica" and not (c["asa"] or c["frente"] or c["tras"])
     assert caso(diag=_diag(0.0), ref=None)[0]["estado"] == "fica"  # sem ninguém com quem comparar, não inventa
+
+
+def test_referencia_com_vacuo_nao_conta(caso):
+    c, _, _ = caso(diag=_diag(-0.2), ref={"vmax_kmh": 268, "vmax_sem_vacuo": False})
+    assert c["estado"] == "fica" and "vácuo" in c["porque"]
+
+
+def test_velocidade_minha_com_vacuo_nao_conta(tmp_path):
+    """Passei a 270 atrás de um carro que ultrapassei antes do fim da reta; sozinho só chego a 262."""
+    from driverdna.setup.straights import vmax_sem_vacuo
+    from driverdna.storage import load_laps, save_lap
+
+    t = np.arange(0, 60, 1 / 60)
+    v = np.where((t > 20) & (t < 24), 75.0, np.where((t > 45) & (t < 48), 262 / 3.6, 50.0))
+    d = np.cumsum(v) / 60
+    samples = [{"t": float(a), "dist": float(b), "speed": float(c)} for a, b, c in zip(t, d, v)]
+    meta = dict(sim="iRacing", car=CAR, track=TRACK, recorded_at="2026-12-21T20:00:00", lap_time=60.0, valid=True)
+    rivais = [(float(a), 5, float(b) + 60, 3) for a, b in zip(t[::6], d[::6]) if 15 < a < 21]
+    save_lap(tmp_path, dict(meta, lap_index=1), samples, rivals=rivais)
+    com, = load_laps(tmp_path)
+    assert vmax_sem_vacuo([com], 5000.0) == pytest.approx(262, abs=0.5)
+    save_lap(tmp_path / "so", dict(meta, lap_index=1), samples)
+    assert vmax_sem_vacuo(load_laps(tmp_path / "so"), 5000.0) == pytest.approx(270, abs=0.5)  # sozinho não há vácuo
 
 
 def test_frente_a_tocar_no_chao_sobe(caso):

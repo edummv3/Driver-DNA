@@ -283,10 +283,10 @@ def _perde_na_reta(diag, retas: dict | None, ref: dict | None) -> tuple[float, s
             return None  # comparação direta: não é o carro, a referência já não conta
         w = min(carro, key=lambda r: r["gain_gap"])
         return abs(w["gain_gap"]), f"Perdes {abs(w['gain_gap']):.0f} km/h ao longo da reta para os outros carros da sessão."
-    v, vref = diag.speed.get("vmax_kmh"), (ref or {}).get("vmax_kmh")
+    v = retas["vmax_sem_vacuo"] if retas and "vmax_sem_vacuo" in retas else diag.speed.get("vmax_kmh")
+    vref = (ref or {}).get("vmax_kmh") if (ref or {}).get("vmax_sem_vacuo") else None  # com vácuo não prova nada
     if v and vref and vref - v >= LENTO_KMH:
-        return vref - v, (f"Chegas a {v:.0f} km/h; o piloto de referência chega a {vref:.0f} "
-                          "(pode ter tido aspiração e a pista estava diferente).")
+        return vref - v, f"Sem vácuo chegas a {v:.0f} km/h; o piloto de referência, também sem vácuo, chega a {vref:.0f}."
     return None
 
 
@@ -347,7 +347,8 @@ def conjunto(params: dict, table, al: dict | None, diag, retas=None, ref=None, s
     if perde:
         viu.append(perde[1])
     if not perde:
-        return res("fica", "Asa e alturas ficam", "Não vi perda de velocidade na reta nem a frente a tocar no chão: não há motivo para mexer.", viu)
+        return res("fica", "Asa e alturas ficam", "A frente não toca no chão e não tenho prova de que percas velocidade na reta: "
+                   "só conto velocidades sem vácuo. Anda numa sessão com outros carros para a app te comparar.", viu)
     if not estado:
         return res("fica", "Asa e alturas ficam", "Perdes na reta, mas ainda não tenho curvas rápidas que cheguem para saber se podes tirar apoio.", viu)
     out = None
