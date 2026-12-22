@@ -56,7 +56,7 @@ def _setup(dados: Path, saida: Path, abrir: bool, demo: bool = False) -> int:
         print(f"  {r['car']} @ {r['track']}: {len(r['stints'])} stints, {len(r['history'])} testes")
         for m in [m, *r["advice"]["together"]] if m else []:
             p, tgt, n, note = m.changes[0]
-            print(f"    Próxima mudança: {m.title} ({p.value.raw} -> {tgt.raw if tgt else '?'})")
+            print(f"    Próxima mudança: {m.title} ({p.value.raw} -> {tgt.raw if tgt else '1 passo; o lado ainda não se sabe neste carro'})")
     print(f"Relatório de setup: {path}")
     if abrir:
         webbrowser.open(path.resolve().as_uri())

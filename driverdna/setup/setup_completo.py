@@ -352,7 +352,27 @@ def _traseira_solta(last) -> str:
     return f"{os_[0].label.lower()} ({d.onde(os_[0].corners)})" if os_ else ""
 
 
-def _mecanica(params, table, base, med, estado, out, last=None):
+TESTE_MAX = 2  # até 2 parâmetros mudados desde as últimas voltas: é um teste teu; mais do que isso, é outro setup
+
+
+def _em_teste(params, stints, pids) -> set:
+    """O que mudaste na garagem depois das últimas voltas e ainda não conduziste.
+
+    Depois de aplicares uma mudança, a folha não te pode mandar voltar ao melhor stint antes de haver voltas
+    com ela: fica, e a app espera pelas voltas (Watkins Glen, 21/12/2026: mudava a barra e a app pedia 3 outra vez)."""
+    if not stints:
+        return set()
+    ultimo = stints[-1].params
+    conduzido = {(pid, s.params[pid].value.raw) for s in stints for pid in pids
+                 if s.params.get(pid) is not None and s.params[pid].value is not None and _medias(s)["n"] >= 3}
+    dif = {pid for pid in pids if params.get(pid) is not None and params[pid].value is not None and ultimo.get(pid) is not None
+           and ultimo[pid].value is not None and params[pid].value.raw != ultimo[pid].value.raw}
+    if not dif or len(dif) > TESTE_MAX:
+        return set()
+    return {pid for pid in dif if (pid, params[pid].value.raw) not in conduzido}
+
+
+def _mecanica(params, table, base, med, estado, out, last=None, stints=None):
     """Barras, molas, diferencial, travões e eletrónica: o teu melhor stint, com a barra traseira corrigida pela asa."""
     nomes = {"arb_f": ("Suspensão", "Barra estabilizadora (frente)"), "arb_r": ("Suspensão", "Barra estabilizadora (trás)"),
              "spring_lf": ("Suspensão", "Molas (frente)"), "spring_lr": ("Suspensão", "Molas (trás)"),
@@ -362,11 +382,20 @@ def _mecanica(params, table, base, med, estado, out, last=None):
              "pedal_ratio": ("Travões e eletrónica", "Relação do pedal")}
     stint_txt = (f"teu melhor stint ({_lap(med['melhor'])}, média das mais rápidas {_lap(med['media_top'])}, {med['n']} voltas limpas)"
                  if med else "")
+    teste = _em_teste(params, stints, list(nomes))
     for pid, (tema, nome) in nomes.items():
         p = params.get(pid)
         if p is None or p.value is None:
             continue
         pids = [pid, pid.replace("_lf", "_rf").replace("_lr", "_rr")] if pid.startswith("spring") else [pid]
+        if pid in teste:
+            antes = stints[-1].params[pid].value.raw
+            it = _item(tema, nome, p, p.value.raw,
+                       f"Mudaste de {antes} para {p.value.raw} depois das últimas voltas. Fica assim: conduz à vontade e a app diz-te "
+                       "assim que as voltas mostrarem se resultou. Só manda voltar atrás se as voltas o mostrarem.", "alta", "As tuas voltas", "visto", pids)
+            it["por_testar"] = {"de": antes, "para": p.value.raw}
+            out.append(it)
+            continue
         bp = (base or {}).get(pid)
         alvo = bp.value.raw if bp is not None and bp.value else p.value.raw
         porque, conf, fonte = "", "média", ""
@@ -628,8 +657,40 @@ def _combustivel(params, stints, out, molhado=False):
 ALVO = "alvo.json"  # plano escolhido com o piloto: manda sobre a folha calculada até ser apagado
 
 
-def ler_alvo(table, track: str) -> dict | None:
-    """O plano fixo deste carro (setup/<carro>/alvo.json), se for para esta pista."""
+def _com_plano(s, alvo) -> bool:
+    return all(s.params.get(pid) is not None and s.params[pid].value is not None
+               and s.params[pid].value.raw.replace(" ", "") == v.replace(" ", "") for pid, v in alvo["valores"].items())
+
+
+def cumprido(alvo: dict, stints) -> bool:
+    """O plano já tem resposta: as voltas com ele, comparadas com as de antes, já dizem se resultou ou não
+    (o mesmo critério da app para qualquer mudança, sem número fixo de voltas). A partir daí manda a telemetria."""
+    from .advisor import evaluate
+
+    stints = list(stints or [])
+    for i, s in enumerate(stints):
+        if i == 0 or not _com_plano(s, alvo) or _com_plano(stints[i - 1], alvo):
+            continue
+        a, b = stints[i - 1], s
+        ev = evaluate({"params": a.params, "laps": a.laps, "diag": getattr(a, "diag", None)},
+                      {"params": b.params, "laps": b.laps, "diag": getattr(b, "diag", None)})
+        if ev["verdict"] != "inconclusivo":
+            return True
+    return False
+
+
+def feitas_alvo(alvo: dict, stints) -> int:
+    """Voltas limpas já feitas com o plano no último stint (sem as de aquecimento)."""
+    if not stints:
+        return 0
+    s, aquece = stints[-1], alvo.get("aquecimento", 0)
+    if not _com_plano(s, alvo):
+        return 0
+    return sum(1 for l in s.laps if l.meta.get("valid", True) and not l.meta.get("motivo") and l.meta.get("volta_stint", aquece + 1) > aquece)
+
+
+def ler_alvo(table, track: str, stints=None) -> dict | None:
+    """O plano deste carro (setup/<carro>/alvo.json), se for para esta pista e ainda não tiver sido conduzido."""
     import json
     from pathlib import Path
 
@@ -637,7 +698,9 @@ def ler_alvo(table, track: str) -> dict | None:
         a = json.loads((Path(table.path).parent / ALVO).read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError, AttributeError):
         return None
-    return a if a.get("pista") and a["pista"].lower() in (track or "").lower() and a.get("valores") else None
+    if not (a.get("pista") and a["pista"].lower() in (track or "").lower() and a.get("valores")):
+        return None
+    return None if cumprido(a, stints) else a
 
 
 def aplica_alvo(folha: list, params: dict, alvo: dict) -> None:
@@ -659,6 +722,11 @@ def aplica_alvo(folha: list, params: dict, alvo: dict) -> None:
         it["porque"] = next((pq[pid] for pid in ps if pid in pq), alvo.get("porque_geral", "Valor do plano."))
         it["confianca"] = alvo.get("confianca", {}).get(ps[0], it["confianca"])
         it["fonte"], it["origem"] = alvo.get("fonte", "Plano escolhido"), "visto"
+        av = next((alvo["aviso"][pid] for pid in ps if pid in alvo.get("aviso", {})), "")
+        if av:
+            it["aviso"] = av
+        if it.get("por_testar"):
+            it.pop("por_testar", None)
         usados.update(ps)
     for pid, val in v.items():
         p = params.get(pid)
@@ -842,7 +910,7 @@ def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, re
             folha[:] = [it for it in folha if it["pids"] != ["wing"]]
             folha.append(_item("Aerodinâmica", "Asa traseira", wing, alvo, manual["porque"], "média", "Manual, Setup Tips; setups oficiais do jogo", origem))
             estado["asa_alvo"] = wing.value.num + manual["delta"]
-    _mecanica(params, table, base_params, med, estado, folha, last)
+    _mecanica(params, table, base_params, med, estado, folha, last, stints)
     medido = stints[-1].params if stints else None  # o setup com que as temperaturas foram medidas
     voltas = _seguidas_ate_as_boxes(stints[-1].laps) if stints else None
     _cambagem(params, table, folha, medido, voltas)
@@ -857,7 +925,7 @@ def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, re
         amort = None
     _fica(params, folha, alturas=not medida, amort=amort)
     _combustivel(params, stints, folha, bool(cond.get("wet")))
-    alvo = ler_alvo(table, track)
+    alvo = ler_alvo(table, track, stints)
     if alvo:
         aplica_alvo(folha, params, alvo)
     _com_exemplos(folha, params, exemplos)
@@ -869,7 +937,9 @@ def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, re
     return {"carro": car, "pista": track, "perfil": pf, "ref": ref, "condicoes": cond, "tempo": tempo,
             "base": {"melhor": med["melhor"], "media_top": med["media_top"], "n": med["n"], "track_c": med.get("track_c")} if med else None,
             "folha": folha, "mudancas": mudancas, "afinacao": afinacao(params, folha, table, pf, amort), "amortecedores": amort,
-            "alvo": {"titulo": alvo.get("titulo", ""), "nota": alvo.get("nota", "")} if alvo else None,
+            "alvo": {"titulo": alvo.get("titulo", ""), "nota": alvo.get("nota", ""), "voltas": alvo.get("voltas"),
+                     "aquecimento": alvo.get("aquecimento", 0), "depois": alvo.get("depois", ""),
+                     "aplicado": not mudancas, "feitas": feitas_alvo(alvo, stints)} if alvo else None,
             "exemplos": [{"nome": e.get("nome", ""), "origem": e.get("origem", "")} for e in exemplos],
             "objetivo": obj,
             "nao_sei": _nao_sei(table, pf, exemplos, med, manual)}

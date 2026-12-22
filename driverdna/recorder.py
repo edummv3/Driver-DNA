@@ -10,6 +10,8 @@ from .storage import save_lap
 
 FORA_MAX_S = 1.0  # rodas fora durante menos do que isto, sem incidente, não estraga a volta
 PARADO_MS = 0.5  # abaixo disto, nas boxes ou na garagem, o carro está parado: não se guardam amostras
+ESPERA_OFICIAL_S = 3.0  # o iRacing publica o tempo oficial da volta pouco depois da meta: espera-se até isto
+OFICIAL_MAX_DIF = 0.15  # o tempo oficial tem de bater com o contado pelas amostras (senão é de outra volta)
 
 
 class LapAssembler:
@@ -32,8 +34,33 @@ class LapAssembler:
         self.lap_count = 0
         self.volta_stint = 0  # voltas desde a última passagem pelas boxes (a volta de saída é a 1)
         self.session_stamp = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+        self.pendente = None  # (volta, amostras, hora da meta, tempo oficial que havia antes)
+
+    def _oficial(self, frame: dict):
+        """Junta à volta acabada o tempo oficial do iRacing assim que ele chega; sem ele, fica o contado e diz-se."""
+        out, s, t_cross, antes = self.pendente
+        v = frame.get("last_lap") or 0.0
+        if v > 0 and abs(v - antes) > 1e-6 and abs(v - out["lap_time"]) < OFICIAL_MAX_DIF:
+            out["lap_time_amostras"] = out["lap_time"]
+            out["lap_time"], out["tempo_oficial"] = round(v, 3), True
+        elif frame["t"] - t_cross < ESPERA_OFICIAL_S:
+            return
+        else:
+            out["tempo_oficial"] = False
+        self.pendente = None
+        self.on_lap(out, s)
+
+    def flush(self):
+        """Ao fechar: guarda a volta que ainda esperava pelo tempo oficial."""
+        if self.pendente:
+            out, s, _, _ = self.pendente
+            out["tempo_oficial"] = False
+            self.pendente = None
+            self.on_lap(out, s)
 
     def push(self, frame: dict, meta: dict):
+        if self.pendente:
+            self._oficial(frame)
         lap = frame["lap"]
         if self.current_lap is None:
             self.current_lap = lap
@@ -87,6 +114,9 @@ class LapAssembler:
         wear = {k: round(s[0]["wear" + k] - s[-1]["wear" + k], 5) for k in ("fl", "fr", "rl", "rr") if "wear" + k in s[0]}
         if wear:
             out["wear_lap"] = wear
+        if "last_lap" in s[-1]:  # iRacing: espera pelo tempo oficial
+            self.pendente = (out, s, t_cross, s[-1]["last_lap"])
+            return
         self.on_lap(out, s)
 
 
@@ -140,6 +170,7 @@ def record(root: Path, sources, idle_print_s: float = 5.0):
                 misses += 1
                 if misses > 300:  # ~3 s sem dados novos: simulador em pausa, no menu ou fechado
                     print(f"Sem dados do {active.sim}. À espera de um simulador em pista...")
+                    assembler.flush()
                     active.close()
                     active = None
                     misses = 0
@@ -154,5 +185,7 @@ def record(root: Path, sources, idle_print_s: float = 5.0):
     except KeyboardInterrupt:
         print("\nGravação terminada.")
     finally:
+        if assembler is not None:
+            assembler.flush()
         if active is not None:
             active.close()

@@ -115,7 +115,7 @@ def test_o_objetivo_nao_mexe_no_teste_da_barra(tmp_path):
     assert ver(antes) == ver(depois)
     h = report.documento([depois])
     assert "Corrida de 45 min" in h and "Só teoria" in h and "Medido nas tuas voltas" in h and "Ritmo em 9 voltas seguidas" in h
-    assert "class='sessao corrida'" in h  # a cor da faixa diz o tipo
+    assert "<b>Corrida de 45 min</b>" in h  # desenho A: o tipo escolhido aparece no topo
 
 
 def test_teste_com_outro_combustivel_fica_sem_conclusao(tmp_path):

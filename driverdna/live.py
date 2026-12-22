@@ -277,9 +277,17 @@ class Ligacao(threading.Thread):
             return
         if self.estado == "fechado":
             self.estado = "espera"
-        montador = None
+        self._montador = None
+        try:
+            self._le()
+        finally:
+            if self._montador is not None:
+                self._montador.flush()  # a última volta não se perde à espera do tempo oficial
+
+    def _le(self):
         ultimo = time.monotonic()
         while not self._parar.is_set():
+            montador = self._montador
             frame = self.fonte.read()
             if frame is None:
                 if time.monotonic() - ultimo > SEM_DADOS_S:
@@ -293,12 +301,14 @@ class Ligacao(threading.Thread):
             if self._setup_atual and time.monotonic() - self._arranque_t > 20:
                 self.atualiza_arranque()  # o tempo muda durante a sessão
             if not self.gravar:
-                montador = None
+                if self._montador is not None:
+                    self._montador.flush()
+                self._montador = None
                 self.fonte.drain_rivals()
                 self._parar.wait(0.05)
                 continue
             if montador is None:
-                montador = LapAssembler(self._volta)
+                montador = self._montador = LapAssembler(self._volta)
             meta = self.fonte.meta()
             if meta:
                 montador.push(frame, meta)

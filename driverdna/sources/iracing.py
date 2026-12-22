@@ -238,6 +238,7 @@ class IRacingSource:
                 "sector": 1 if pct < 1 / 3 else (2 if pct < 2 / 3 else 0),
                 "ok": motivo is None,
                 "motivo": motivo,
+                "last_lap": float(ir["LapLastLapTime"] or 0.0),  # tempo oficial da volta anterior (chega pouco depois da meta)
             }
             if abs_on is not None:
                 frame["abs_on"] = float(bool(abs_on))

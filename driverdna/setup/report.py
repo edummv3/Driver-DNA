@@ -208,7 +208,7 @@ def efeitos(r, targets=()) -> tuple[list[str], list[str]]:
 
 
 # -- o que mudar agora ---------------------------------------------------------
-AVISO = {"sentido": "Muda um passo e vê no jogo para que lado é: o manual deste carro não o diz, ou a app ainda não o tem.",
+AVISO = {"sentido": "Ainda não sei para que lado é neste carro: não há manual na app e o jogo não o diz. Muda 1 passo e faz as voltas; se o carro fizer o contrário do que procuras, era o outro lado.",
          "por confirmar": "O valor final é o que o jogo mostrar: a app ainda não viu este passo na tua garagem.",
          "provável": "Confirma no jogo: este passo foi deduzido das tuas sessões.",
          "cerca": "Escolhe o valor mais próximo que o jogo deixar: a app ainda não viu este passo na tua garagem."}
@@ -224,7 +224,7 @@ def _da_folha(m, res) -> dict:
             k = (float(novo.group()) - p.value.num) / passo
             n = round(k) if abs(k - round(k)) < 0.05 and round(k) else None
     return {"pids": m["pids"], "nome": _nome(pids, params=params) if m["pids"] else m["nome"], "de": m["atual"], "para": m["proposto"], "n": n,
-            "serve": _serve(pids[0], table), "porque": m["porque"], "bom": [], "troca": [], "aviso": AVISO.get(m.get("origem"), "")}
+            "serve": _serve(pids[0], table), "porque": m["porque"], "bom": [], "troca": [], "aviso": m.get("aviso") or AVISO.get(m.get("origem"), "")}
 
 
 SENTIDO = ("arb", "tc", "abs", "lsc", "hsc", "lsr", "hsr")  # noutros carros o número pode andar ao contrário
@@ -262,6 +262,21 @@ def agora(res) -> dict:
     """{'titulo', 'frase', 'itens', 'afinar'}: a única lista de mudanças da app; os outros ecrãs usam a mesma."""
     fc, adv, last = res.get("completo") or {}, res.get("advice"), res.get("last")
     mud = fc.get("mudancas") or []
+    al = fc.get("alvo") or {}
+    if al.get("aplicado"):
+        # o plano já está no carro: agora são as voltas que decidem, sem número fixo
+        feitas = f" Já tens {al['feitas']} volta{'s' if al['feitas'] != 1 else ''} com ele." if al.get("feitas") else ""
+        return {"titulo": "Agora conduz", "itens": [], "folha": True,
+                "frase": f"{al.get('titulo', '')} já está na garagem. Conduz à vontade sem mexer em mais nada: as primeiras "
+                         f"{al.get('aquecimento', 2)} voltas de cada saída não contam (pneus frios) e a app diz-te assim que as voltas "
+                         f"mostrarem se resultou.{feitas} " + al.get("depois", "")}
+    testes = [it for it in fc.get("folha") or [] if it.get("por_testar")]
+    if testes and not mud:
+        # já aplicaste uma mudança: a app não pede mais nada até haver voltas com ela
+        feitas = _lista(f"{it['nome'].lower()} de {it['por_testar']['de']} para {it['por_testar']['para']}" for it in testes)
+        return {"titulo": "Agora conduz", "itens": [], "folha": True,
+                "frase": f"Já mudaste {feitas}. Conduz à vontade sem mexer em mais nada: a app compara com as voltas de antes "
+                         "e diz-te assim que houver resposta. Só pede para voltar atrás se as voltas o mostrarem."}
     if not mud and not fc.get("folha"):
         # sem folha completa ficam as mudanças pela referência da pista e pelas condições
         ids = {"asa": ["wing"], "pressao_f": ["pressure_lf", "pressure_rf"], "pressao_r": ["pressure_lr", "pressure_rr"],
@@ -426,6 +441,9 @@ def _pg_agora(res, ag) -> str:
         h.append(f"<p class='depois'>Aplica na garagem e conduz. A app avalia cada volta e diz aqui se resultou.{junto}</p>")
         if ag.get("depois"):
             h.append(f"<p class='nota calmo'>{_e(ag['depois'])}</p>")
+        al = (res.get("completo") or {}).get("alvo") or {}
+        if al.get("depois") and al.get("depois") != ag.get("depois"):
+            h.append(f"<p class='nota calmo'>{_e(al['depois'])}</p>")
     fugas = getattr(getattr(res.get("last"), "diag", None), "fugas", None)
     if fugas:
         h.append(f"<p class='nota calmo'>A traseira fugiu {len(fugas)} {'vez' if len(fugas) == 1 else 'vezes'} neste stint. Primeiro prende-se a traseira, a velocidade vem depois.</p>")

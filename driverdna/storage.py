@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-SKIP = ("lap", "ok", "motivo")
+SKIP = ("lap", "ok", "motivo", "last_lap")
 CORRECOES = "voltas-corrigidas.json"
 
 
