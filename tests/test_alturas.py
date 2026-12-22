@@ -238,3 +238,17 @@ def test_folha_mostra_as_tres_linhas(caso):
     assert m["Asa traseira"] == ("7.5°", "6.5°") and m["Altura ao solo (trás)"] == ("57.7 mm", "52.7 mm")
     assert sum(i["nome"].startswith("Altura") for i in f["folha"]) == 2
     json.dumps(f["folha"])
+
+
+def test_saida_em_curso_nao_obriga_a_reler_tudo(tmp_path, monkeypatch):
+    """Revisão de 22/12/2026: o .ibt que o jogo está a escrever muda de hora sem parar."""
+    f = _ibt(tmp_path / "a.ibt", fechado=False)
+    m1 = alt.marca([tmp_path])
+    os.utime(f, (time.time() + 3,) * 2)  # o jogo escreveu mais
+    assert alt.marca([tmp_path]) == m1  # a app não volta a ler as voltas por causa disto
+    lidos = []
+    monkeypatch.setattr(alt, "ler", lambda p: lidos.append(p) or {"fechado": False})
+    assert alt.atualiza(SetupTable(tmp_path / "dados", CAR), CAR, [tmp_path]) == 0
+    assert not lidos  # nem abre a telemetria: o cabeçalho diz que ainda está aberto
+    os.utime(f, (time.time() - 60,) * 2)  # acabou de escrever
+    assert alt.marca([tmp_path]) != m1

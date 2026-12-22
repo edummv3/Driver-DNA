@@ -150,14 +150,19 @@ def _ficheiros(pastas) -> list[Path]:
 
 def marca(pastas=None) -> tuple:
     """Muda quando aparece ou acaba de ser escrito um ficheiro: serve para saber se há alturas novas para ler."""
-    agora, out = time.time(), []
+    # O ficheiro da saída em curso é escrito sem parar: se a hora dele entrasse aqui, a app voltava a ler
+    # todas as voltas a cada 20 s enquanto conduzes. Fica só o nome até o jogo parar de escrever.
+    agora, feitos, a_escrever = time.time(), [], []
     for f in _ficheiros(pastas):
         try:
             m = f.stat().st_mtime
         except OSError:
             continue
-        out.append((m, f.name, agora - m > 10))
-    return max(out, default=())
+        if agora - m > 10:
+            feitos.append((m, f.name))
+        else:
+            a_escrever.append(f.name)
+    return max(feitos, default=()), tuple(sorted(a_escrever))
 
 
 def _guardado(table) -> dict:
@@ -182,6 +187,10 @@ def atualiza(table, carro: str, pastas=None) -> int:
         if sessoes.get(f.name, {}).get("tag") == tag:
             continue
         try:
+            if time.time() - st.st_mtime < 600:
+                with open(f, "rb") as fh:  # o cabeçalho chega para saber se o jogo ainda o está a escrever
+                    if not _cabecalho(fh)["fechado"]:
+                        continue  # sem ler a telemetria toda (centenas de MB) a cada 20 s
             s = ler(f)
         except OSError:  # preso por outro programa: tenta-se na próxima
             continue
