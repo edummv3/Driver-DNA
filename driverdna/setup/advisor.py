@@ -20,14 +20,12 @@ alternativas), não uma previsão de décimas.
 
 from __future__ import annotations
 
-import json
 import math
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 
 import numpy as np
 
-from .diagnose import CLASSES, PHASES, PHASE_PT, THR, Diagnosis, Symptom, voltas_usadas
+from .diagnose import THR, Diagnosis, voltas_usadas
 from .params import CORNER_PT, Param, diff, parse_value
 from .table import SetupTable, _mm, canon, clicks_for_amount, equivalencia
 
@@ -149,7 +147,6 @@ TITLES = {
     "spring_f_soft": "Molas dianteiras mais macias", "spring_r_soft": "Molas traseiras mais macias",
     "spring_r_stiff": "Molas traseiras mais rígidas",
 }
-GAIN = 0.3  # graus de resíduo por unidade de efeito (só para ordenar)
 
 
 @dataclass
@@ -168,16 +165,6 @@ class Suggestion:
             mm = self.remedy.amount_mm
             return f"{'Frente' if self.remedy.locs[0] == 'lf' else 'Traseira'} {_mm(abs(mm))} mm mais {'baixa' if mm < 0 else 'alta'}"
         return TITLES.get(self.remedy.key, self.remedy.key)
-
-
-def _axle_txt(locs):
-    if locs == ("f",) or locs == ("lf", "rf"):
-        return "dianteira" if locs == ("f",) else "dianteiras"
-    if locs == ("r",) or locs == ("lr", "rr"):
-        return "traseira" if locs == ("r",) else "traseiras"
-    if locs == ("f", "r"):
-        return "à frente e atrás"
-    return ""
 
 
 def _click_sign(rem: Remedy, spec: dict, base: str, pid: str) -> int | None:

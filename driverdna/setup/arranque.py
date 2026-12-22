@@ -15,7 +15,6 @@ quanto, e o valor final é o que o jogo mostrar.
 from __future__ import annotations
 
 import json
-import math
 from pathlib import Path
 
 REF_FILE = Path(__file__).resolve().parent / "referencias.json"
@@ -238,10 +237,3 @@ def texto_tempo(pl: dict) -> str:
         s += (f". Com a pista a {pc:.0f} °C, um tempo igualmente bom anda entre {_lap(t['lo'])} e {_lap(t['hi'])}"
               " (estimativa)")
     return s + "."
-
-
-def resumo_curto(pl: dict) -> list[str]:
-    """Linhas curtas para a janela da app."""
-    out = [f"{m['titulo']}: {m['de']} → {m['para']}" for m in pl.get("mudancas", [])]
-    out += [a["txt"] for a in pl.get("avisos", [])]
-    return out

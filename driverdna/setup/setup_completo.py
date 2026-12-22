@@ -44,8 +44,6 @@ PERFIS = {
 }
 
 ORDEM_TEMAS = ["Aerodinâmica", "Suspensão", "Pneus e geometria", "Caixa e diferencial", "Travões e eletrónica", "Combustível"]
-MECANICOS = ("arb_f", "arb_r", "spring_lf", "spring_rf", "spring_lr", "spring_rr", "diff_preload", "diff_faces",
-             "bias", "abs", "tc", "pads", "pedal_ratio")
 
 
 def perfil(track: str) -> dict | None:
