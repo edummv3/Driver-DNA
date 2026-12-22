@@ -65,7 +65,7 @@ def build_stints(laps) -> dict:
     return out
 
 
-def analisa(stints: list, table) -> None:
+def analisa(stints: list, table, root: Path | None = None) -> None:
     """Diagnóstico de cada stint, com a mesma direção e as mesmas curvas para todos se poderem comparar."""
     L = table.spec.get("wheelbase_m", 2.7)
     max_rpm = table.spec.get("redline_rpm") or (stints[-1].laps[0].meta.get("max_rpm", 0) if stints else 0)
@@ -75,6 +75,16 @@ def analisa(stints: list, table) -> None:
     for st in stints:
         table.registar(st.params)  # entre stints podem ter sido vários cliques: nunca conta como um
         st.diag = analyse_stint(st.laps, L=L, max_rpm=max_rpm, steer=steer, centres=curvas)
+    ultimo = next((s for s in reversed(stints) if s.diag is not None), None)
+    if root is not None and ultimo:
+        from ..referencia import analisar, aplica
+
+        try:  # só com as voltas do setup atual: as de outro setup não dizem nada deste
+            aplica(ultimo.diag, analisar(root, ultimo.car, ultimo.track, ultimo.laps))
+        except Exception:  # a volta de outro piloto é um extra
+            import traceback
+
+            traceback.print_exc()
 
 
 def aero_medida(table, car: str, track: str, stints: list, pastas=None):
@@ -113,7 +123,7 @@ def run(laps, root: Path, pastas=None) -> list[dict]:
     results = []
     for (car, track), stints in build_stints(laps).items():
         table = SetupTable(root, car)
-        analisa(stints, table)
+        analisa(stints, table, root)
         history = []
         for a, b in zip(stints, stints[1:]):
             ev = evaluate({"params": a.params, "laps": a.laps, "diag": a.diag},
@@ -158,19 +168,10 @@ def run(laps, root: Path, pastas=None) -> list[dict]:
             import traceback
 
             traceback.print_exc()
-        ref = None
-        try:
-            from ..referencia import analisar
-
-            ref = analisar(root, car, track, [l for st in stints for l in st.laps])
-        except Exception:  # a comparação com outro piloto é um extra
-            import traceback
-
-            traceback.print_exc()
         results.append({"car": car, "track": track, "spec": table.spec, "table": table, "stints": stints,
                         "last": last, "advice": adv, "history": history, "params": latest_setup,
                         "straight": straight, "arranque": arranque, "completo": completo,
-                        "alturas": als, "aero_conjunto": aero, "referencia": ref})
+                        "alturas": als, "aero_conjunto": aero})
     return results
 
 

@@ -77,11 +77,11 @@ Para ver um exemplo sem conduzir: **`setup-demo.bat`** (Corvette e piloto virtua
 
 **Limites atuais**: os limiares são provisórios até serem afinados com as tuas voltas reais; temperaturas dos pneus só depois de voltar às boxes; alturas ao solo em andamento só se o iRacing gravar esses canais no carro.
 
-## 6. Comparar com outro piloto (Garage 61)
+## 6. Voltas de outros pilotos (Garage 61)
 
-Em **O carro › Outro piloto**, a app compara a tua melhor volta limpa com a de outro piloto, curva a curva.
-Diz onde ganhar tempo e dá pistas para o setup (asa, apoio, aderência) quando a diferença se repete em várias retas
-ou curvas. A mudança só entra na folha quando as tuas voltas a confirmarem.
+A app usa por trás a volta de um piloto mais rápido, com o mesmo carro e pista, para acertar melhor no setup:
+separa o erro de condução que se repete em todas as voltas do defeito do carro, e vê se te falta velocidade nas
+retas ou nas curvas rápidas. Sozinha nunca muda a folha. Liga-se em **O carro › Garage 61**, no fundo do ecrã.
 
 - **Automático:** na Garage 61, em *Developer portal › My applications*, pede uma aplicação com a permissão
   `driving_data` e cola o token pessoal na app. Ao entrares em pista, a app procura uma volta até 2% mais rápida

@@ -184,7 +184,7 @@ class Garage61:
         try:
             melhor = referencia.melhor_tempo(self.dados, carro, pista)
             if melhor is None:
-                self.nota = "Quando fizeres uma volta limpa, a app procura uma referência um pouco mais rápida."
+                self.nota = "Quando fizeres uma volta limpa, a app procura a de um piloto um pouco mais rápido."
                 return False
             info = referencia.informacao(self.dados, carro, pista)
             if info and info.get("origem") != "garage61":

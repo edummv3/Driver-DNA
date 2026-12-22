@@ -108,7 +108,7 @@ def test_entra_em_pista_e_a_referencia_aparece_sozinha(g61):
     n = len(est["pedidos"])
     assert not g.procura(meta) and len(est["pedidos"]) == n  # já tem: não volta a perguntar
     html = report.documento(run(load_laps(g.dados), g.dados, []))
-    assert "Perdes 0,50 s para a referência" in html and "pista a 30 °C" in html
+    assert "A usar uma volta de outro piloto" in html
     assert TOKEN not in html and all(TOKEN.encode() not in f.read_bytes() for f in g.dados.rglob("*") if f.is_file())
 
 

@@ -758,88 +758,36 @@ def _retas(res) -> str:
     return "".join(h)
 
 
-def _nome_curva(m, res) -> str:
-    """O mesmo nome que a curva tem nos outros ecrãs."""
+def _de_outro(res, tipos) -> str:
+    """O que a volta de outro piloto acrescenta a este ecrã; vazio se não houver nada que se repita."""
     diag = res["last"].diag if res.get("last") else None
-    c = min(diag.corners, key=lambda c: abs(c["apex_m"] - m), default=None) if diag else None
-    return (diag.nomes.get(c["n"]) or f"Curva {c['n']}") if c and abs(c["apex_m"] - m) <= 80 else f"Curva aos {m:.0f} m"
+    cmp = getattr(diag, "referencia", None)
+    if not cmp or cmp.get("erro"):
+        return ""
+    notas = [f"<b>{_e(s['titulo'])}.</b> {_e(s['texto'])}" for s in sinais_setup(cmp) if s["tipo"] in tipos]
+    if "apoio" in tipos:
+        notas += [f"<b>{_e(_maiuscula(diag.onde(s.corners)))}: é da entrada, não do setup.</b> {_e(_maiuscula(s.driver_cause))}." for s in diag.symptoms if getattr(s, "pela_referencia", False)]
+    return f"<ul class='de-outro'>{''.join(f'<li>{n}</li>' for n in notas)}</ul>" if notas else ""
 
 
-def _grafico_ref(cmp, res) -> str:
-    """Velocidade das duas voltas ao longo da pista e, por baixo, o tempo que se vai perdendo."""
-    eu, ref = cmp["eu"], cmp["ref"]
-    W, esq, topo, h1, h2 = 1160, 60, 26, 230, 90
-    q = slice(None, None, 4)
-    d, a, b, dt = eu.d[q], eu.v[q] * 3.6, ref.v[q] * 3.6, (eu.t - ref.t)[q]
-    X = esq + d / eu.d[-1] * (W - esq)
-    lo, hi = min(a.min(), b.min()), max(a.max(), b.max())
-    y = lambda v: topo + (hi - v) / (hi - lo) * h1  # noqa: E731
-    d0, d1 = min(dt.min(), 0), max(dt.max(), 0.1)
-    base = topo + h1 + 44
-    z = lambda v: base + (d1 - v) / (d1 - d0) * h2  # noqa: E731
-    linha = lambda ys: " ".join(f"{p:.1f},{r:.1f}" for p, r in zip(X, ys))  # noqa: E731
-    h = [f"<svg viewBox='0 0 {W} {base + h2 + 10:.0f}' class='voltas-g' role='img' aria-label='Velocidade das duas voltas e tempo perdido ao longo da pista'>"]
-    for v in range(math.ceil(lo / 50) * 50, int(hi) + 1, 50):
-        h.append(f"<path class='g' d='M{esq} {y(v):.1f}H{W}'/><text x='{esq - 10}' y='{y(v) + 5:.1f}' text-anchor='end'>{v}</text>")
-    h.append(f"<path class='g' d='M{esq} {z(0):.1f}H{W}'/><text x='{esq - 10}' y='{z(0) + 5:.1f}' text-anchor='end'>0 s</text>")
-    fim = -99.0
-    for c in sorted(sorted(cmp["curvas"], key=lambda c: -c["perde"])[:5], key=lambda c: c["m"]):
-        nome, x = _nome_curva(c["m"], res), esq + c["m"] / eu.d[-1] * (W - esq)
-        h.append(f"<path class='g' stroke-dasharray='3 5' d='M{x:.1f} {topo}V{base + h2}'/>")
-        larg = len(nome) * 7.6
-        x = min(max(x, esq + larg / 2), W - larg / 2)
-        if x - larg / 2 > fim + 8:
-            h.append(f"<text class='v' x='{x:.1f}' y='16' text-anchor='middle'>{_e(nome)}</text>")
-            fim = x + larg / 2
-    h.append(f"<polyline fill='none' stroke='var(--neutro)' stroke-width='3' points='{linha(y(b))}'/><polyline fill='none' stroke='var(--texto)' stroke-width='2' points='{linha(y(a))}'/>"
-             f"<polyline fill='none' stroke='var(--mau)' stroke-width='2.5' points='{linha(z(dt))}'/></svg>")
-    return "".join(h) + ("<div class='legenda'><span><i style='background:var(--texto)'></i>tu (km/h)</span><span><i style='background:var(--neutro)'></i>referência (km/h)</span>"
-                         "<span><i style='background:var(--mau)'></i>tempo que vais perdendo (a subir, perdes)</span></div>")
-
-
-def _referencia(res) -> str:
-    """A melhor volta do piloto face à de outro: onde ganhar tempo e que pistas dá para o setup."""
-    cmp = res.get("referencia")
+def _garage61(res) -> str:
+    """Ligação à Garage 61, fechada até alguém precisar. Só dentro da app; o token nunca passa pelo relatório."""
     alvo = f"data-carro='{_e(res['car'])}' data-pista='{_e(res['track'])}'"
-    bot = lambda t: f"<label class='bot-ref' data-so-app hidden>{t}<input type='file' accept='.csv,text/csv' data-ref {alvo}></label>"  # noqa: E731
-    msg = "<p class='mau' data-ref-msg role='status'></p>"
-    # a ligação à Garage 61 é preenchida pela app (relatorio.js): o token nunca passa pelo relatório
-    g61 = "<div class='g61' data-g61 data-so-app hidden></div>"
-    if not cmp:
-        return ("<div class='vazio'><h2>Compara a tua volta com a de um piloto mais rápido</h2><p>Com a Garage 61 ligada, a app procura uma volta sozinha quando entras em pista. "
-                "Também podes escolher tu: na Garage 61, abre o menu ao lado de Analyze numa volta com este carro e esta pista e escolhe Export to CSV.</p>"
-                f"{g61}{bot('Escolher um ficheiro')}{msg}</div>")
-    auto = (cmp.get("info") or {}).get("origem") == "garage61"  # essa é a app que escolhe e troca
-    tira = "" if auto else f"<button data-so-app hidden data-tira-ref {alvo}>Tirar</button>"
-    acoes = f"<div class='acoes-ref'>{bot('Escolher outra volta')}{tira}</div>{msg}{g61}"
-    if cmp.get("erro"):
-        return f"<div class='vazio'><h2>Não consegui comparar</h2><p>{_e(cmp['erro'])}</p>{acoes}</div>"
-    tot = cmp["total"]
-    tit = f"Perdes {_n(tot, 2)} s para a referência" if tot >= 0.005 else f"És {_n(-tot, 2)} s mais rápido do que a referência"
-    tc = (cmp.get("info") or {}).get("track_c")
-    temp = f"A referência foi com a pista a {tc:.0f} °C. " if _ok(tc) else ""
-    piores = [c for c in sorted(cmp["curvas"], key=lambda c: -c["perde"]) if c["perde"] >= 0.03][:5]
-    linhas = "".join(f"<tr><td><b>{_e(_nome_curva(c['m'], res))}</b></td><td class='n'><b>{_n(c['perde'], 2)} s</b></td>"
-                     f"<td style='padding-left:28px'>{_e(' '.join(c['dicas']) or 'A diferença está repartida por toda a curva.')}</td></tr>" for c in piores)
-    tab = (f"<div class='rolar'><table><tr><th>Onde perdes mais</th><th class='n'>Tempo</th><th style='padding-left:28px'>O que a referência faz de diferente</th></tr>{linhas}</table></div>"
-           if linhas else "")
-    sinais = sinais_setup(cmp)
-    carro = ("<div class='sinais-ref'><h2>O que isto diz do teu setup</h2>" + (
-        "".join(f"<h3>{_e(s['titulo'])}</h3><p>{_e(s['texto'])}</p>" for s in sinais) +
-        "<p class='calmo'>É uma pista, não uma ordem: a mudança só entra no ecrã Agora quando as tuas voltas a confirmarem.</p>" if sinais else
-        "<p>Nada que se repita em várias retas ou curvas. A diferença parece vir da condução.</p>") + "</div>") if tot > 0.1 else ""
-    return (f"<div class='cab'><h1>{tit}</h1><p>A tua melhor volta limpa, {_lap(cmp['eu'].tempo)}, face a {_lap(cmp['ref'].tempo)}. "
-            f"{temp}O outro piloto pode ter tido outro combustível ou setup.</p></div>{_grafico_ref(cmp, res)}{tab}{carro}{acoes}")
+    cmp = getattr(res["last"].diag, "referencia", None) if res.get("last") else None
+    estado = _e(cmp["erro"]) if cmp and cmp.get("erro") else ("A usar uma volta de outro piloto nesta pista." if cmp else "")
+    tira = f"<button data-tira-ref {alvo}>Deixar de usar</button>" if cmp and (cmp.get("info") or {}).get("origem") != "garage61" else ""
+    return ("<details class='saber' data-so-app hidden><summary>Garage 61</summary><p>A app usa voltas de pilotos mais rápidos para perceber melhor o que é do carro e o que é teu.</p>"
+            f"{f'<p>{estado} {tira}</p>' if estado else ''}<div class='g61' data-g61></div>"
+            f"<label class='bot-ref'>Dar uma volta em ficheiro (CSV)<input type='file' accept='.csv,text/csv' data-ref {alvo}></label><p data-ref-msg role='status'></p></details>")
 
 
 def _pg_carro(res) -> str:
     falta = f"<div class='vazio'><h2>Ainda não há voltas que cheguem</h2><p>Faz {ALVO_VOLTAS} voltas limpas com o mesmo setup e a app mostra aqui o que o carro faz em cada curva.</p></div>"
     tem = res.get("last") is not None
-    temas = [("eq", "Equilíbrio", _equilibrio(res) if tem else falta), ("pn", "Pneus", _pneus(res)), ("al", "Alturas", _alturas(res)), ("am", "Amortecedores", _amortecedores(res)), ("re", "Retas", _retas(res) if tem else falta),
-             ("rf", "Outro piloto", _referencia(res))]
+    temas = [("eq", "Equilíbrio", _de_outro(res, ("apoio", "mecanica")) + _equilibrio(res) if tem else falta), ("pn", "Pneus", _pneus(res)), ("al", "Alturas", _alturas(res)), ("am", "Amortecedores", _amortecedores(res)), ("re", "Retas", _de_outro(res, ("arrasto", "tudo")) + _retas(res) if tem else falta)]
     return ("<div data-grupo><div class='temas' role='tablist'>" +
             "".join(f"<button role='tab' data-abre='{k}' aria-selected='{'false' if i else 'true'}'>{t}</button>" for i, (k, t, _) in enumerate(temas)) + "</div>" +
-            "".join(f"<div data-painel='{k}'{' hidden' if i else ''}>{c}</div>" for i, (k, _, c) in enumerate(temas)) + "</div>")
+            "".join(f"<div data-painel='{k}'{' hidden' if i else ''}>{c}</div>" for i, (k, _, c) in enumerate(temas)) + f"</div>{_garage61(res)}")
 
 
 # -- testes ------------------------------------------------------------------------------

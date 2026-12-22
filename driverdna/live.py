@@ -154,9 +154,10 @@ class Ligacao(threading.Thread):
     def _completo(self, car: str, track: str, cond: dict, params: dict) -> dict | None:
         """A folha completa (setup_completo) com as voltas guardadas deste carro e pista.
         Ler e analisar as voltas demora: faz-se noutro fio, só quando há voltas novas, para não perder telemetria."""
+        from . import referencia
         from .setup import alturas
 
-        chave = (car, track, self.voltas_guardadas, alturas.marca())
+        chave = (car, track, self.voltas_guardadas, alturas.marca(), referencia.marca(self.dados))
         if self._stints[0] != chave and not self._a_calcular:
             self._a_calcular = True
             threading.Thread(target=self._calcula_stints, args=(chave,), daemon=True, name="folha").start()
@@ -189,7 +190,7 @@ class Ligacao(threading.Thread):
 
             table = SetupTable(self.dados, car)
             stints = build_stints(load_laps(self.dados)).get((car, track), [])
-            analisa(stints, table)  # a tabela só muda em memória: o aprendiz da garagem é o único que a escreve
+            analisa(stints, table, self.dados)  # a tabela só muda em memória: o aprendiz da garagem é o único que a escreve
             try:
                 decide = aero_medida(table, car, track, stints)
             except Exception:  # sem alturas a folha continua a sair

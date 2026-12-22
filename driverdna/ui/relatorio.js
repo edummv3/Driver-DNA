@@ -33,12 +33,11 @@
   // Volta de outro piloto: só dentro da app, porque é ela que guarda o ficheiro.
   if (parent !== window) todos('[data-so-app]').forEach(e => e.hidden = false);
   const envia = async (el, rota, corpo) => {
-    const msg = el.closest('[data-painel]').querySelector('[data-ref-msg]');
+    const msg = el.closest('details').querySelector('[data-ref-msg]');
     msg.textContent = 'A guardar...';
     try {
       const r = await (await fetch('../' + rota, {method: 'POST', body: JSON.stringify({carro: el.dataset.carro, pista: el.dataset.pista, ...corpo})})).json();
-      if (!r.erro) sessionStorage.abre = 'rf';
-      msg.textContent = r.erro || 'Feito. A comparação atualiza-se daqui a uns segundos.';
+      msg.textContent = r.erro || 'Feito. A app já está a usar isto.';
     } catch { msg.textContent = 'Não consegui guardar este ficheiro.'; }
   };
   document.addEventListener('change', async e => {
@@ -77,10 +76,6 @@
     });
   };
   g61(); setInterval(g61, 5000);
-  if (sessionStorage.abre) {  // o relatório acabou de ser refeito por causa da referência: volta ao mesmo separador
-    todos(`[data-abre=${sessionStorage.abre}]`).forEach(b => b.click());
-    delete sessionStorage.abre;
-  }
   addEventListener('hashchange', () => ir(location.hash.slice(1) || 'agora'));  // ligação direta, p.ex. ...html#folha
   ir(location.hash.slice(1) || 'agora');
 })();

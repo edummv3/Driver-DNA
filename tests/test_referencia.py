@@ -73,7 +73,7 @@ def test_amostras_da_volta_seguinte_nao_contam():
 def test_voltas_iguais_nao_tem_diferenca():
     c, _ = _compara()
     assert abs(c["total"]) < 0.02 and len(c["curvas"]) == 3
-    assert all(abs(x["perde"]) < 0.02 and not x["dicas"] for x in c["curvas"])
+    assert all(abs(x["perde"]) < 0.02 for x in c["curvas"])
 
 
 def test_mais_lento_a_meio_da_segunda_curva():
@@ -82,14 +82,14 @@ def test_mais_lento_a_meio_da_segunda_curva():
     assert sum(x["perde"] for x in c["curvas"]) == pytest.approx(c["total"], abs=1e-6)
     pior = max(c["curvas"], key=lambda x: x["perde"])
     assert pior["m"] == pytest.approx(2000, abs=10) and pior["perde"] == pytest.approx(dif, abs=0.04)
-    assert any("126 km/h e a referência a 144" in d for d in pior["dicas"])
+    assert pior["eu"]["vmin"] == pytest.approx(126, abs=1) and pior["ref"]["vmin"] == pytest.approx(144, abs=1)
 
 
 def test_trava_mais_cedo():
     c, dif = _compara(trava=(150, 150, 200))
     pior = max(c["curvas"], key=lambda x: x["perde"])
     assert pior["m"] == pytest.approx(3200, abs=10) and pior["perde"] == pytest.approx(dif, abs=0.04)
-    assert any("Travas 50 m mais cedo" in d or "Travas 48 m mais cedo" in d or "Travas 52 m mais cedo" in d for d in pior["dicas"])
+    assert (pior["ref"]["trava"] - pior["eu"]["trava"]) * R.PASSO == pytest.approx(50, abs=4)
 
 
 def test_outra_pista_e_ficheiros_maus_sao_recusados():
@@ -117,7 +117,7 @@ def test_relatorio_e_app(tmp_path):
     laps = load_laps(dados)
     carro, pista = laps[0].meta["car"], laps[0].meta["track"]
     html = lambda: report.documento(run(load_laps(dados), dados, []))  # noqa: E731
-    assert "Compara a tua volta" in html()
+    assert "A usar uma volta" not in html()
     melhor = min((l for l in laps if l.meta["valid"]), key=lambda l: l.lap_time)
     x = melhor.data
     texto = "Speed,LapDistPct,Brake,Throttle,Gear\n" + "\n".join(
@@ -134,10 +134,10 @@ def test_relatorio_e_app(tmp_path):
         assert pede("referencia", {"carro": carro, "pista": pista, "nome": "../../x.csv", "csv": texto}) == {}
         assert R.marca(dados) > 0 and app._dados_de() >= R.marca(dados)
         assert resumo(dados)["total"] == antes == len(load_laps(dados))  # a referência nunca conta como volta do piloto
-        assert "para a referência" in html() or "do que a referência" in html()
+        assert "A usar uma volta de outro piloto" in html() and "Outro piloto" not in html()
         assert not list(Path(tmp_path).glob("*.csv"))
         assert pede("referencia/tirar", {"carro": carro, "pista": pista}) == {}
-        assert "Compara a tua volta" in html()
+        assert "A usar uma volta" not in html()
     finally:
         s.shutdown()
         s.server_close()
@@ -159,3 +159,15 @@ def _c(saida=0, topo=0, vmin=150, dif=0, reta=500):
 ])
 def test_pistas_para_o_setup_so_com_o_que_se_repete(curvas, tipos):
     assert [s["tipo"] for s in R.sinais_setup({"curvas": curvas})] == tipos
+
+
+def test_erro_repetido_na_entrada_conta_como_conducao():
+    from types import SimpleNamespace as S
+
+    c, _ = _compara(curvas=[(800, 25.0), (2000, 35.0), (3200, 30.0)], trava=(150, 110, 150))  # trava 40 m mais tarde e passa mais lento
+    novo = lambda **k: S(**{"phase": "meio", "corners": [2], "driver_share": 0.0, "driver_cause": "", **k})  # noqa: E731
+    diag = S(corners=[{"n": 1, "apex_m": 800}, {"n": 2, "apex_m": 2010}, {"n": 3, "apex_m": 3200}],
+             symptoms=[novo(), novo(corners=[1]), novo(phase="saida"), novo(corners=[1, 2, 3])])
+    R.aplica(diag, c)
+    assert [s.driver_share for s in diag.symptoms] == [0.5, 0.0, 0.0, 0.0]  # só a entrada, e só se for em metade das curvas
+    assert "m mais tarde" in diag.symptoms[0].driver_cause

@@ -1,7 +1,7 @@
 """Volta de referência de outro piloto (CSV da Garage 61) face à melhor volta do piloto, curva a curva.
 
-A referência mostra onde ganhar tempo e dá pistas para o setup (sinais_setup), mas sozinha nunca muda
-a folha: numa volta de outro piloto não se sabe se ia no vácuo nem com que setup. As mudanças continuam a
+A referência trabalha por trás: separa o erro do piloto do defeito do carro (aplica) e dá pistas para o setup
+(sinais_setup). Sozinha nunca muda a folha: numa volta de outro piloto não se sabe se ia no vácuo nem com que setup. As mudanças continuam a
 precisar da confirmação das voltas do próprio piloto.
 
 O CSV traz a posição na volta (0 a 1), a velocidade e os pedais, e pode não trazer o tempo.
@@ -33,7 +33,7 @@ JUNTA_M = 80.0  # o ponto mais lento dos dois na mesma curva
 SEMELHANCA = 0.8  # correlação mínima entre as duas velocidades: abaixo disto não é a mesma pista
 
 NOMES = {"pct": ("lapdistpct",), "v": ("speed",), "brake": ("brake",), "throttle": ("throttle",),
-         "gear": ("gear",), "t": ("laptime", "time", "sessiontime", "lapcurrentlaptime")}
+         "t": ("laptime", "time", "sessiontime", "lapcurrentlaptime")}
 
 
 class ErroReferencia(ValueError):
@@ -48,7 +48,6 @@ class Volta:
     v: np.ndarray  # m/s
     brake: np.ndarray | None
     throttle: np.ndarray | None
-    gear: np.ndarray | None
 
     @property
     def tempo(self) -> float:
@@ -94,8 +93,6 @@ def ler_csv(texto: str) -> dict:
         if k in dados:
             x = np.nan_to_num(dados[k])
             dados[k] = x / 100 if x.max() > 1.5 else x
-    if "gear" in dados:
-        dados["gear"] = np.nan_to_num(dados["gear"])
     if "t" in dados and not (np.isfinite(dados["t"]).all() and (np.diff(dados["t"]) >= 0).all() and dados["t"][-1] > dados["t"][0]):
         del dados["t"]
     return dados
@@ -122,10 +119,7 @@ def _volta(d, t, comprimento: float, tempo: float | None, **canais) -> Volta:
     if tempo and abs(tt[-1] / tempo - 1) < 0.015:
         tt = tt * tempo / tt[-1]
     por_ponto = lambda x: None if x is None else np.interp(g, d, x)  # noqa: E731
-    gear = canais.get("gear")
-    if gear is not None:
-        gear = gear[np.clip(np.searchsorted(d, g), 0, len(d) - 1)]
-    return Volta(g, tt, por_ponto(v), por_ponto(canais.get("brake")), por_ponto(canais.get("throttle")), gear)
+    return Volta(g, tt, por_ponto(v), por_ponto(canais.get("brake")), por_ponto(canais.get("throttle")))
 
 
 def de_csv(dados: dict, comprimento: float | None = None, tempo: float | None = None) -> Volta:
@@ -142,14 +136,14 @@ def de_csv(dados: dict, comprimento: float | None = None, tempo: float | None = 
     if not comprimento:
         comprimento = float(np.sum((v[1:] + v[:-1]) / 2 * np.diff(t)) / (dados["pct"][-1] - dados["pct"][0]))
     return _volta(dados["pct"] * comprimento, t, comprimento, tempo, v=dados["v"], brake=dados.get("brake"),
-                  throttle=dados.get("throttle"), gear=dados.get("gear"))
+                  throttle=dados.get("throttle"))
 
 
 def de_lap(lap) -> Volta:
     """Uma volta gravada pela app."""
     x = lap.data
     return _volta(x["dist"], x["t"], lap.meta.get("track_length") or float(x["dist"][-1]), lap.lap_time,
-                  v=x["speed"], brake=x.get("brake"), throttle=x.get("throttle"), gear=x.get("gear"))
+                  v=x["speed"], brake=x.get("brake"), throttle=x.get("throttle"))
 
 
 # -- comparar ------------------------------------------------------------------
@@ -184,8 +178,7 @@ def _na_curva(x: Volta, antes: int, centro: int, depois: int) -> dict:
     if x.throttle is not None:
         q = np.flatnonzero(x.throttle[lento:depois + 1] >= 0.95)
         acelera = lento + int(q[0]) if len(q) else None
-    return {"lento": lento, "topo": topo, "trava": trava, "acelera": acelera, "vmin": float(x.v[lento]) * 3.6,
-            "mudanca": int(x.gear[lento]) if x.gear is not None else None}
+    return {"lento": lento, "topo": topo, "trava": trava, "acelera": acelera, "vmin": float(x.v[lento]) * 3.6}
 
 
 def comparar(eu: Volta, ref: Volta) -> dict:
@@ -220,12 +213,11 @@ def comparar(eu: Volta, ref: Volta) -> dict:
         if k + 1 == len(pares):
             reta += delta[inicios[0]]  # a reta da meta conta toda para a última curva
         c = {"m": float(ref.d[b["lento"]]), "perde_curva": float(delta[fim] - delta[ini]), "perde_reta": float(reta),
-             "saida_eu": float(eu.v[fim]) * 3.6, "saida_ref": float(ref.v[fim]) * 3.6, "eu": a, "ref": b, "ref_tem_travao": ref.brake is not None}
+             "saida_eu": float(eu.v[fim]) * 3.6, "saida_ref": float(ref.v[fim]) * 3.6, "eu": a, "ref": b}
         prox = max(inicios[k + 1] if k + 1 < len(pares) else n, fim + 1)
         c["reta_m"] = (prox - fim) * PASSO
         c["topo_eu"], c["topo_ref"] = float(eu.v[fim:prox + 1].max()) * 3.6, float(ref.v[fim:prox + 1].max()) * 3.6
         c["perde"] = c["perde_curva"] + c["perde_reta"]
-        c["dicas"] = _dicas(c)
         curvas.append(c)
     return {"eu": eu, "ref": ref, "total": float(delta[-1]), "curvas": curvas}
 
@@ -244,48 +236,53 @@ def sinais_setup(cmp: dict) -> list[dict]:
     rap = med(rapidas) if len(rapidas) >= 2 and (min(rapidas) > 0 or max(rapidas) < 0) else 0.0
     len_ = med(lentas) if len(lentas) >= 2 and min(lentas) > 0 else 0.0
     if reta >= 3 and rap >= 3:
-        out.append({"tipo": "tudo", "titulo": "É mais rápido nas retas e nas curvas rápidas",
+        out.append({"tipo": "tudo", "titulo": "Um piloto mais rápido ganha-te nas retas e nas curvas rápidas",
                     "texto": "Isso não se explica só com a asa. Pode ser vácuo, menos combustível ou alturas melhores: vê o separador Alturas."})
     elif reta >= 3:
-        out.append({"tipo": "arrasto", "titulo": f"O teu carro ganha menos velocidade nas retas ({reta:.0f} km/h)",
+        out.append({"tipo": "arrasto", "titulo": f"Ganhas menos {reta:.0f} km/h nas retas do que um piloto mais rápido",
                     "texto": f"Aconteceu em {len(retas)} retas em que saíram da curva à mesma velocidade. Aponta para asa ou traseira alta a mais"
                              + (", e ainda és mais rápido nas curvas rápidas, por isso tens apoio para dar." if rap <= -3 else ".")})
     elif rap >= 3:
-        out.append({"tipo": "apoio", "titulo": f"Ele passa {rap:.0f} km/h mais rápido nas curvas rápidas",
+        out.append({"tipo": "apoio", "titulo": f"Um piloto mais rápido passa a mais {rap:.0f} km/h nas curvas rápidas",
                     "texto": "Aconteceu em todas as curvas rápidas. " + ("Em troca, tu és mais rápido nas retas: ele deve levar mais asa." if reta <= -3 else
-                             "Pode ser apoio a menos no teu carro ou confiança tua: o ecrã Equilíbrio diz se o carro te está a fugir.")})
+                             "Pode ser apoio a menos no teu carro ou confiança tua: vê aqui em baixo se o carro te está a fugir.")})
     if len_ >= 3 and rap < 3:
-        out.append({"tipo": "mecanica", "titulo": f"Ele passa {len_:.0f} km/h mais rápido nas curvas lentas",
-                    "texto": "Nas lentas a asa conta pouco. Se o ecrã Equilíbrio disser que o carro sai de frente ou foge aí, é das barras, das molas ou do diferencial; se disser que está equilibrado, é condução."})
+        out.append({"tipo": "mecanica", "titulo": f"Um piloto mais rápido passa a mais {len_:.0f} km/h nas curvas lentas",
+                    "texto": "Nas lentas a asa conta pouco. Se o carro sai de frente ou foge aí, é das barras, das molas ou do diferencial; se está equilibrado, é condução."})
     return out
 
 
-def _dicas(c: dict) -> list[str]:
-    """O que o outro faz diferente nesta curva, do que mais pesa para o que menos pesa (no máximo 2)."""
-    a, b, out = c["eu"], c["ref"], []
-    if c["perde"] < 0.03:
-        return []
-    dv = b["vmin"] - a["vmin"]
-    if a["trava"] is not None and b["trava"] is not None:
-        m = (b["trava"] - a["trava"]) * PASSO
-        if m >= 6:
-            out.append((m / 6, f"Travas {m:.0f} m mais cedo."))
-        elif m <= -6 and dv >= 2:
-            out.append((-m / 6, f"Travas {-m:.0f} m mais tarde e isso custa-te velocidade a meio da curva."))
-    elif a["trava"] is not None and c["ref_tem_travao"]:
-        out.append((3, "Aqui a referência não trava, só alivia."))
-    if dv >= 2:
-        out.append((dv / 2, f"No ponto mais lento vais a {a['vmin']:.0f} km/h e a referência a {b['vmin']:.0f}."))
-    if a["acelera"] is not None and b["acelera"] is not None and (a["acelera"] - b["acelera"]) * PASSO >= 8:
-        m = (a["acelera"] - b["acelera"]) * PASSO
-        out.append((m / 8, f"Aceleras a fundo {m:.0f} m mais tarde."))
-    if a["mudanca"] and b["mudanca"] and a["mudanca"] != b["mudanca"]:
-        out.append((1, f"Fazes a curva em {a['mudanca']}.ª e a referência em {b['mudanca']}.ª."))
-    ds = c["saida_ref"] - c["saida_eu"]
-    if c["perde_reta"] >= 0.05 and c["perde_reta"] > c["perde_curva"]:
-        out.append((4, f"Sais {ds:.0f} km/h mais lento e pagas isso na reta." if ds >= 2 else
-                    "Sais à mesma velocidade e perdes na reta: pode ser vácuo, combustível ou asa, não a tua condução."))
-    return [t for _, t in sorted(out, key=lambda x: -x[0])[:2]]
+def _curva_em(cmp: dict, m: float) -> dict | None:
+    c = min(cmp["curvas"], key=lambda c: abs(c["m"] - m), default=None)
+    return c if c and abs(c["m"] - m) <= JUNTA_M else None
+
+
+def erro_de_entrada(c: dict) -> float | None:
+    """Metros a mais que o piloto leva a travar, se por isso passa mais lento do que a referência a meio da curva."""
+    a, b = c["eu"], c["ref"]
+    if a["trava"] is None or b["trava"] is None or b["vmin"] - a["vmin"] < 2:
+        return None
+    m = (a["trava"] - b["trava"]) * PASSO
+    return m if m >= 6 else None
+
+
+def aplica(diag, cmp: dict | None) -> None:
+    """Junta ao diagnóstico o que só se vê com outro piloto: um erro que se repete em TODAS as voltas parece
+    defeito do carro quando o piloto só se compara consigo. Se em pelo menos metade das curvas do sintoma ele trava
+    mais tarde e passa mais lento a meio, a causa conta como condução e o setup não muda por causa disso."""
+    diag.referencia = cmp
+    if not cmp or cmp.get("erro"):
+        return
+    apex = {c["n"]: c["apex_m"] for c in diag.corners}
+    for s in diag.symptoms:
+        if s.phase == "saida" or not s.corners:
+            continue
+        ms = [erro_de_entrada(c) for n in s.corners if n in apex and (c := _curva_em(cmp, apex[n]))]
+        ms = [m for m in ms if m]
+        if ms and len(ms) * 2 >= len(s.corners) and s.driver_share < 0.5:
+            s.driver_share = 0.5
+            s.driver_cause = f"travas uns {float(np.median(ms)):.0f} m mais tarde do que um piloto mais rápido e passas mais lento a meio"
+            s.pela_referencia = True
 
 
 # -- guardar -------------------------------------------------------------------
