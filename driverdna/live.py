@@ -104,6 +104,7 @@ class Ligacao(threading.Thread):
         self._arranque_t = float("-inf")
         self._stints: tuple = (None, [], None)  # (carro, pista, voltas, marca dos .ibt), stints, tabela: para a folha completa
         self._decide = None  # params -> (alturas, decisão sobre asa e alturas) (engine.aero_medida)
+        self._aero_feito: tuple = (None, (None, None))  # (chave, resultado de _decide): a conta lê as retas e é lenta
         self._a_calcular = False
         self._parar = threading.Event()
         self._escritas: list[threading.Thread] = []
@@ -140,7 +141,7 @@ class Ligacao(threading.Thread):
                    if completo else [{"titulo": m["titulo"], "de": m["de"], "para": m["para"], "porque": m["porque"]} for m in pl["mudancas"]])
             from .setup.report import sem_voltas
 
-            self.novo = sem_voltas(car, track, pl["condicoes"], params, table, pl, completo)
+            self.novo = sem_voltas(car, track, pl["condicoes"], params, table, pl, completo, aero=self._aero(params)[1])
             self.arranque = {"pista": track, "carro": car, "completo": bool(completo), "mudancas": mud,
                              "avisos": [a["txt"] for a in pl["avisos"]], "tempo": texto_tempo(pl),
                              "fonte": (pl.get("ref") or {}).get("fonte", "")}
@@ -160,8 +161,20 @@ class Ligacao(threading.Thread):
             return None
         from .setup.setup_completo import gerar
 
-        aero = self._decide(params)[1] if self._decide else None
+        aero = self._aero(params)[1]
         return gerar(car, track, cond, params, self._stints[2], self._stints[1], aero=aero)
+
+    def _aero(self, params: dict) -> tuple:
+        """(alturas, decisão sobre asa e alturas) do setup no carro. Corre no fio da telemetria a cada 20 s,
+        por isso só se refaz quando mudam as voltas, os .ibt ou o setup."""
+        if not self._decide:
+            return None, None
+        from .setup.params import setup_hash
+
+        chave = (self._stints[0], setup_hash(params))
+        if self._aero_feito[0] != chave:
+            self._aero_feito = (chave, self._decide(params))
+        return self._aero_feito[1]
 
     def _calcula_stints(self, chave: tuple):
         car, track, *_ = chave
