@@ -145,3 +145,14 @@ def test_a_app_guarda_a_resposta_e_refaz_o_relatorio(tmp_path):
     assert conforto.ler(tmp_path, "C", "P", "corrida") == {"abc": "bem"} and not conforto.ler(tmp_path, "C", "P", "qualificacao")
     assert app._dados_de() >= max(antes, conforto.ficheiro(tmp_path).stat().st_mtime)
     assert app.referencia("conforto", json.dumps({**p, "sente": "talvez"}).encode())["erro"]
+
+
+def test_com_trabalho_a_app_responde_mesmo_com_um_teste_por_decidir(voltas, tmp_path):
+    """A mudança anterior ainda não tem veredicto, mas o piloto já disse que o carro lhe dá trabalho: conta o que ele diz."""
+    r = _res(voltas, tmp_path, stints=2, s2="traseira")
+    for it in r["completo"]["folha"]:
+        if it["pids"] == ["arb_f"]:
+            it.update(muda=False, por_testar={"de": "4", "para": "5"})
+    r["completo"]["mudancas"] = []
+    assert report.agora({**r, "sente": ""})["titulo"] == "Agora conduz"
+    assert r["advice"]["main"].remedy.base in _bases(report.agora(r)["itens"])

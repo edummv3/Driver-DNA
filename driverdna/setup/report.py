@@ -301,7 +301,7 @@ def _agora(res) -> dict:
                          f"{al.get('aquecimento', 2)} voltas de cada saída não contam (pneus frios) e a app diz-te assim que as voltas "
                          f"mostrarem se resultou.{feitas} " + al.get("depois", "")}
     testes = [it for it in fc.get("folha") or [] if it.get("por_testar")]
-    if testes and not mud:
+    if testes and not mud and not pedido:  # o que lhe dá trabalho não espera pelo veredicto do tempo
         # já aplicaste uma mudança: a app não pede mais nada até haver voltas com ela
         feitas = _lista(f"{it['nome'].lower()} de {it['por_testar']['de']} para {it['por_testar']['para']}" for it in testes)
         return {"titulo": "Agora conduz", "itens": [], "folha": True,
