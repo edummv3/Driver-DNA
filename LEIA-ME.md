@@ -75,6 +75,8 @@ Para ver um exemplo sem conduzir: **`setup-demo.bat`** (Corvette e piloto virtua
 
 **Como mede o comportamento**: compara o volante que dás com o que a curva pedia (distância entre eixos × curvatura real, tirada da rotação do carro). A desmultiplicação da direção é estimada a partir das tuas voltas. Perto do limite, volante a mais = a frente satura (subviragem); a menos ou contra-brecagem = a traseira sai (sobreviragem). Depois compara cada passagem com as tuas entradas (velocidade de entrada, travão a virar, rapidez no acelerador) para separar o que é do carro e o que é da condução.
 
+**Aderência em cada curva** (O carro › Equilíbrio): mostra quanta aderência usas a meio de cada curva, face ao máximo que já tiraste do carro com o mesmo setup. Conta com o apoio aerodinâmico e com a inclinação da pista (peso medido nos pneus, `VertAccel`). Se há margem e o carro está equilibrado, é condução. Se o carro sai de frente ou a traseira foge por causa dele, é setup. Com pista molhada, poucas curvas ou voltas gravadas antes desta versão, diz que não sabe. 100% não é o limite absoluto do pneu. Não muda as sugestões de setup.
+
 **Limites atuais**: os limiares são provisórios até serem afinados com as tuas voltas reais; temperaturas dos pneus só depois de voltar às boxes; alturas ao solo em andamento só se o iRacing gravar esses canais no carro.
 
 ## 6. Voltas de outros pilotos (Garage 61)

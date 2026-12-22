@@ -265,6 +265,8 @@ class IRacingSource:
                     frame[f"{c}_shock_vel"] = float(ir[f"{pre}shockVel"] or 0.0)
                 if f"{pre}rideHeight" in vs:
                     frame[f"{c}_rh"] = float(ir[f"{pre}rideHeight"] or 0.0)
+            if "VertAccel" in vs:  # o peso em cima dos pneus: inclinação da pista, lombas e compressões
+                frame["vert_acc"] = float(ir["VertAccel"] or 0.0)
             for k, name in (("dc_bias", "dcBrakeBias"), ("dc_abs", "dcABS"), ("dc_tc", "dcTractionControl")):
                 if name in vs:
                     frame[k] = float(ir[name] or 0.0)

@@ -146,6 +146,11 @@ td.n,th.n{text-align:right}
 .reta .b span:nth-child(3n){text-align:right}
 .vazio{background:var(--painel);border-radius:10px;padding:22px 26px;max-width:66ch}.vazio p{color:var(--calmo);margin-top:4px}
 
+.ader{margin-top:34px;max-width:900px}.ader h2+p{margin:4px 0 10px;max-width:74ch}
+.ader td small{white-space:nowrap}.ader .usa{width:38%;white-space:nowrap}.ader .usa i{display:inline-block;width:calc(100% - 60px);height:11px;border-radius:6px;background:var(--alto);vertical-align:-1px;margin-right:10px;overflow:hidden}
+.ader .usa u{display:block;height:100%;background:var(--texto)}
+.ader td.f{color:var(--frente)}.ader td.r{color:var(--tras)}
+
 /* testes */
 .voltas-g{width:100%;height:auto;display:block;margin-bottom:26px}
 .voltas-g text{fill:var(--calmo);font-size:14px}.voltas-g .v{fill:var(--texto);font-weight:700;font-size:15px}

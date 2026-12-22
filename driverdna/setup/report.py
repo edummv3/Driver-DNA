@@ -582,7 +582,47 @@ def _equilibrio(res) -> str:
     tab = (f"<div class='rolar'><table><tr><th>Curvas</th><th>Entrada</th><th>Meio</th><th>Saída</th></tr>{''.join(linhas)}</table></div>"
            "<div class='legenda'><span><i style='background:var(--frente)'></i>sai de frente</span><span><i style='background:var(--tras)'></i>traseira foge</span>"
            "<span>Lentas até 120 km/h, rápidas acima de 170</span></div>")
-    return f"<div class='cab'><h1>{tit}</h1></div>" + (f"<div class='dois'><div>{mapa}</div><div>{tab}</div></div>" if mapa else tab)
+    return f"<div class='cab'><h1>{tit}</h1></div>" + (f"<div class='dois'><div>{mapa}</div><div>{tab}</div></div>" if mapa else tab) + _aderencia(res)
+
+
+def _aderencia(res) -> str:
+    """Quanto da aderência se usa a meio de cada curva e de quem é a margem (setup/aderencia.py)."""
+    ad = res.get("aderencia")
+    if not ad:
+        return ""
+    if ad["falta"]:
+        return f"<section class='ader'><h2>Aderência em cada curva: ainda não sei</h2><p class='calmo'>{_e(ad['falta'])}</p></section>"
+    diag = res["last"].diag
+    nomes = [diag.nomes.get(c["n"]) or f"Curva {c['n']}" for c in ad["curvas"]]
+    for i, n in enumerate(list(nomes)):  # numa chicane as duas curvas têm o mesmo nome
+        if nomes.count(n) > 1:
+            iguais = [k for k, x in enumerate(nomes) if x == n]
+            for q, k in enumerate(iguais, 1):
+                nomes[k] = f"{n}, {q}.ª curva"
+    foge = {"frente": ("f", "o carro sai de frente"), "traseira": ("r", "a traseira foge")}
+
+    def linha(c, nome):
+        cls, mal = foge.get(c["eq"], ("", ""))
+        txt = {"conducao": "Condução: " + (c["causa"] or "ainda tens margem"), "setup": f"Setup: {mal}", "limite": "Já no teu máximo",
+               "nao_sei": f"Não sei: {c['causa']}"}[c["tipo"]]
+        return (f"<tr><td><b>{_e(nome)}</b><small>{c['kmh']:.0f} km/h</small></td><td class='usa'><i><u style='width:{100 * c['usa']:.0f}%'></u></i>"
+                f"<span>{100 * c['usa']:.0f}%</span></td><td class='{cls if c['tipo'] == 'setup' else ''}'>{_e(txt)}</td></tr>")
+
+    pares = sorted(((c, n) for c, n in zip(ad["curvas"], nomes) if c["usa"] is not None), key=lambda x: x[0]["usa"])
+    if not pares:
+        return ""
+    ordem = [x for x in pares if x[0]["tipo"] in ("conducao", "setup")] + [x for x in pares if x[0]["tipo"] not in ("conducao", "setup")]
+    n_c, n_s = (sum(c["tipo"] == t for c, _ in pares) for t in ("conducao", "setup"))
+    em = lambda n: f"{n} curva{'s' if n > 1 else ''}"  # noqa: E731
+    tit = (f"Podes ganhar em {em(n_c)} com a condução e em {em(n_s)} com o setup" if n_c and n_s else f"Podes ganhar em {em(n_c)} com a condução" if n_c else
+           f"O setup está a prender-te em {em(n_s)}" if n_s else "Já usas quase toda a aderência que mostraste" if all(c["tipo"] == "limite" for c, _ in pares) else "Ainda não dá para dizer de quem é a margem")
+    tab = lambda xs: f"<div class='rolar'><table>{''.join(linha(*x) for x in xs)}</table></div>"  # noqa: E731
+    resto = [("A fundo, não precisam de mais", "fundo"), ("Ainda não sei", "nao_sei")]
+    notas = [f"{t}: {_lista([n if k == 'fundo' else f'{n} ({c['causa']})' for c, n in zip(ad['curvas'], nomes) if c['tipo'] == k and c['usa'] is None])}." for t, k in resto
+             if any(c["tipo"] == k and c["usa"] is None for c in ad["curvas"])]
+    return (f"<section class='ader'><h2>{tit}</h2><p class='calmo'>Aderência usada a meio da curva. 100% é o máximo que já tiraste deste carro com este setup, não o limite do pneu.</p>"
+            f"{tab(ordem[:8])}{f'<details class="saber"><summary>Ver as outras curvas</summary>{tab(ordem[8:])}</details>' if ordem[8:] else ''}"
+            f"{''.join(f'<p class="nota calmo">{_e(t)}</p>' for t in notas)}</section>")
 
 
 def _cor_temp(v, lo, hi) -> str:
