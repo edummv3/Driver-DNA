@@ -171,3 +171,58 @@ def test_erro_repetido_na_entrada_conta_como_conducao():
     R.aplica(diag, c)
     assert [s.driver_share for s in diag.symptoms] == [0.5, 0.0, 0.0, 0.0]  # só a entrada, e só se for em metade das curvas
     assert "m mais tarde" in diag.symptoms[0].driver_cause
+
+
+# -- revisão: uma referência que não serve não pode mexer no diagnóstico ------------------------
+def _outro_tracado(x, f=1.1):
+    """A mesma volta numa variante da pista 10% mais comprida: as curvas caem nos mesmos pontos da volta."""
+    return {**x, "t": x["t"] * f}
+
+
+def test_referencia_de_outro_tracado_com_tempo_no_ficheiro_e_recusada():
+    b, _ = _amostras()
+    with pytest.raises(R.ErroReferencia, match="outro traçado"):
+        R.de_csv(R.ler_csv(_csv(_outro_tracado(b), tempo=True)), L)
+
+
+def test_referencia_de_outro_tracado_pelo_tempo_da_volta_e_recusada():
+    b, tb = _amostras()
+    with pytest.raises(R.ErroReferencia, match="outro traçado"):
+        R.de_csv(R.ler_csv(_csv(b)), L, tb * 1.1)
+    assert R.de_csv(R.ler_csv(_csv(b)), L, tb).tempo == pytest.approx(tb, abs=0.02)  # a certa continua a servir
+
+
+def test_outro_tracado_nao_muda_o_diagnostico(tmp_path):
+    from types import SimpleNamespace as S
+
+    a, ta = _amostras(curvas=[(800, 25.0), (2000, 35.0), (3200, 30.0)], trava=(150, 110, 150))
+    b, tb = _amostras()
+    R.guardar(tmp_path, "Carro", "Pista", "", _csv(_outro_tracado(b), tempo=True))
+    cmp = R.analisar(tmp_path, "Carro", "Pista", [_lap(a, ta)])
+    assert "outro traçado" in cmp["erro"]
+    s = S(phase="meio", corners=[2], driver_share=0.0, driver_cause="")
+    R.aplica(S(corners=[{"n": 2, "apex_m": 2010}], symptoms=[s]), cmp)
+    assert s.driver_share == 0.0 and s.driver_cause == ""
+
+
+def test_sem_referencia_nada_muda(tmp_path):
+    from types import SimpleNamespace as S
+
+    a, ta = _amostras()
+    assert R.analisar(tmp_path, "Carro", "Pista", [_lap(a, ta)]) is None
+    s = S(phase="entrada", corners=[1], driver_share=0.1, driver_cause="")
+    R.aplica(S(corners=[{"n": 1, "apex_m": 800}], symptoms=[s]), None)
+    assert s.driver_share == 0.1
+
+
+def test_referencia_no_vacuo_nao_passa_a_culpa_para_o_piloto():
+    """O outro piloto vai mais depressa nas retas (vácuo) e trava no mesmo sítio: o carro continua a ser o carro."""
+    from types import SimpleNamespace as S
+
+    a, ta = _amostras()
+    b, _ = _amostras()
+    vacuo = {**b, "speed": np.where(b["brake"] > 0, b["speed"], b["speed"] * 1.04)}
+    c = R.comparar(R.de_lap(_lap(a, ta)), R.de_csv(R.ler_csv(_csv(vacuo)), L))
+    sint = [S(phase=f, corners=[1, 2, 3], driver_share=0.0, driver_cause="") for f in ("entrada", "meio")]
+    R.aplica(S(corners=[{"n": n, "apex_m": m} for n, (m, _) in enumerate(CURVAS, 1)], symptoms=sint), c)
+    assert [s.driver_share for s in sint] == [0.0, 0.0]

@@ -31,6 +31,7 @@ PASSO = 2.0  # m entre pontos da comparação
 QUEDA = 2.5  # m/s: só é curva se a velocidade cair e voltar a subir pelo menos isto
 JUNTA_M = 80.0  # o ponto mais lento dos dois na mesma curva
 SEMELHANCA = 0.8  # correlação mínima entre as duas velocidades: abaixo disto não é a mesma pista
+OUTRO_TRACADO = 0.05  # distância ou tempo da volta a mais de 5% do esperado: é outra variante da pista
 
 NOMES = {"pct": ("lapdistpct",), "v": ("speed",), "brake": ("brake",), "throttle": ("throttle",),
          "t": ("laptime", "time", "sessiontime", "lapcurrentlaptime")}
@@ -133,10 +134,20 @@ def de_csv(dados: dict, comprimento: float | None = None, tempo: float | None = 
             pela_v = np.r_[0, np.cumsum(np.diff(s) * 2 / (v[1:] + v[:-1]))]
             if abs(t[-1] / pela_v[-1] - 1) > 0.03:
                 t = pela_v
+    medido = float(np.sum((v[1:] + v[:-1]) / 2 * np.diff(t)) / (dados["pct"][-1] - dados["pct"][0]))
     if not comprimento:
-        comprimento = float(np.sum((v[1:] + v[:-1]) / 2 * np.diff(t)) / (dados["pct"][-1] - dados["pct"][0]))
-    return _volta(dados["pct"] * comprimento, t, comprimento, tempo, v=dados["v"], brake=dados.get("brake"),
-                  throttle=dados.get("throttle"))
+        comprimento = medido
+    elif "t" in dados and abs(medido / comprimento - 1) > OUTRO_TRACADO:
+        # a posição na volta vai de 0 a 1 em qualquer variante: só a distância percorrida mostra que é outra
+        raise ErroReferencia(_OUTRO)
+    volta = _volta(dados["pct"] * comprimento, t, comprimento, tempo, v=dados["v"], brake=dados.get("brake"),
+                   throttle=dados.get("throttle"))
+    if tempo and abs(volta.tempo / tempo - 1) > OUTRO_TRACADO:
+        raise ErroReferencia(_OUTRO)
+    return volta
+
+
+_OUTRO = "Esta volta é de outro traçado desta pista (o comprimento não bate certo com o teu): não a uso."
 
 
 def de_lap(lap) -> Volta:
