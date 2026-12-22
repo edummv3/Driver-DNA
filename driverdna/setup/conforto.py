@@ -145,6 +145,8 @@ def desfaz(sente: str, testes: list, stints: list, spec: dict) -> tuple[list, tu
     Primeiro pelo que se sabe da peça; se neste carro não se sabe o lado, pelo que as voltas mostraram
     (o equilíbrio mexeu-se no sentido da queixa entre o stint de antes e o do teste).
     Se o setup de antes também lhe dava trabalho, não se volta a ele: seria andar para trás e para a frente.
+    Se não se sabe qual delas é, volta-se ao setup de antes do teste, inteiro, que o jogo já aceitou e ele já conduziu
+    (itens com 'sem_certeza'), em vez de mexer numa peça nova.
     Devolve (itens a desfazer, (fase, tipo de curva) onde mais se notou ou None)."""
     if sente not in ("traseira", "frente") or not testes or len(stints or []) < 2 or getattr(stints[-2], "sente", "") in ("traseira", "frente"):
         return [], None
@@ -173,6 +175,9 @@ def desfaz(sente: str, testes: list, stints: list, spec: dict) -> tuple[list, tu
         return sabidas, zona
     if sem_lado and media is not None and sinal * media > 0:
         return sem_lado, zona
+    molhado = [bool((s.cond or {}).get("wet")) for s in stints[-2:]]
+    if sem_lado and media is None and molhado[0] == molhado[1]:  # com a chuva a queixa pode ser da pista
+        return [{**it, "sem_certeza": True} for it in conduzidas], None
     return [], None
 
 

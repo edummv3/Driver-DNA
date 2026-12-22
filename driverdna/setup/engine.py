@@ -12,6 +12,7 @@ from .arranque import plano
 from .diagnose import analyse_stint, anuladas, centros, despistes, fit_steer, junta_anuladas, junta_despistes
 from .objetivo import diferenca, e_da_garagem, evolucao, separa
 from .params import from_raw_dict
+from .setup_completo import _diferentes
 from .table import SetupTable
 
 
@@ -156,7 +157,7 @@ def run(laps, root: Path, pastas=None) -> list[dict]:
         if da_garagem:
             latest_setup = _latest_setup(root, table, latest_setup)
         atual = _latest_setup(root, table, stints[-1].params, sempre=True) if da_garagem else stints[-1].params
-        arranque = plano(car, track, last.cond if last else {}, latest_setup, table)
+        arranque = plano(car, track, last.cond if last else {}, atual, table)
         if last:
             junta_despistes(last.diag, fugas, len(stints[-1].laps))
             junta_anuladas(last.diag, anuladas(stints[-1].laps, track, stints[-1].laps[0].meta.get("track_length", 0.0)))
@@ -220,11 +221,13 @@ def run(laps, root: Path, pastas=None) -> list[dict]:
                 import traceback
 
                 traceback.print_exc()
+        # as sugestões das voltas são do setup com que foram feitas: se na garagem já está outro, não servem para esse
+        mudou = _diferentes(latest_setup, atual, list(atual)) if last else {}
         results.append({"car": car, "track": track, "tipo": tipo, "no_carro": atual, "spec": table.spec, "table": table, "stints": stints,
                         "last": last, "advice": adv, "history": history, "params": latest_setup,
                         "straight": straight, "arranque": arranque, "completo": completo,
                         "alturas": als, "aero_conjunto": aero, "aderencia": aderencia,
-                        "sente": sente, "pergunta": conforto.impressao(last.params) if conduzido else "", "esforco": esforco})
+                        "mudou": mudou, "sente": sente, "pergunta": conforto.impressao(last.params) if conduzido else "", "esforco": esforco})
     return results
 
 

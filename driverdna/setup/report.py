@@ -216,7 +216,7 @@ AVISO = {"sentido": "Ainda não sei para que lado é neste carro: não há manua
 
 
 def _da_folha(m, res) -> dict:
-    params, table = res["params"], res["table"]
+    params, table = _no_carro(res), res["table"]
     pids = m["pids"] or [""]
     p, n = params.get(pids[0]), None
     if p is not None and p.value.is_number and "/" not in f"{m['atual']}{m['proposto']}" and m.get("origem") != "cerca":
@@ -302,6 +302,11 @@ def agora(res) -> dict:
 
     Com o piloto confortável, o que os números pediam fica em 'guardadas': vê-se, mas a app não o pede."""
     ag = _agora(res)
+    testes = [it for it in (res.get("completo") or {}).get("folha") or [] if it.get("por_testar")]
+    if res.get("sente") in ("traseira", "frente") and testes and not any(m["pids"] == it["pids"] for m in ag["itens"] for it in testes):
+        em = _lista(f"{it['nome'].lower()} de {it['por_testar']['de']} para {it['por_testar']['para']}" for it in testes)
+        onde = "depois" if ag["itens"] else "frase"
+        ag[onde] = " ".join(x for x in (ag.get(onde), f"Continua por decidir o que já estavas a testar: {em}.") if x)
     if res.get("sente") != "bem" or (res.get("completo") or {}).get("alvo"):  # um plano escolhido com o piloto segue
         return ag
     fica = [m for m in ag["itens"] if m["pids"] and all(_partes(p)[0] in NAO_SE_SENTE for p in m["pids"])]
@@ -335,12 +340,17 @@ def _agora(res) -> dict:
             nomes = _lista(f"{it['nome'].lower()} de {it['por_testar']['de']} para {it['por_testar']['para']}" for it in volta)
             como = _lista(it["como_se_sabe"] for it in volta if it.get("como_se_sabe"))
             como = f" Neste carro sabe-se pelas tuas voltas: {como}." if como else ""
-            porque = (f"Disseste: {SENTE[res['sente']].lower()}. A mudança que estás a testar ({nomes}) vai nesse sentido.{como}{onde} "
+            incerto = any(it.get("sem_certeza") for it in volta)
+            porque = (f"Disseste: {SENTE[res['sente']].lower()}, e ainda estás a testar {nomes}. " + (
+                      "Não sei qual das duas é a causa, por isso volta as duas" if len(volta) > 1 else "Ainda não sei se é isso, por isso volta primeiro") +
+                      " ao setup de antes, que o jogo já aceitou e tu já conduziste.") if incerto else (
+                      f"Disseste: {SENTE[res['sente']].lower()}. A mudança que estás a testar ({nomes}) vai nesse sentido.{como}{onde} "
                       "Volta só essa ao valor de antes, que o jogo já aceitou; o resto fica.")
             itens = [_da_folha({**it, "proposto": it["por_testar"]["de"], "porque": porque if not i else "", "aviso": "", "origem": "visto"}, res)
                      for i, it in enumerate(volta)]
             fica = [it for it in testes if it["pids"] not in [v["pids"] for v in volta]]
-            frase = ("Só esta. " if len(itens) == 1 else "Só estas. ") + (
+            frase = (("São as duas mudanças que estás a testar: não sei qual é a causa, por isso volta ao setup que tinhas antes do teste." if len(itens) > 1 else
+                      "Volta ao setup que tinhas antes do teste.") + " O resto fica como está.") if incerto else ("Só esta. " if len(itens) == 1 else "Só estas. ") + (
                 f"Fica {_lista(it['nome'].lower() + ' em ' + it['atual'] for it in fica)}: primeiro vê-se se era só isto." if fica else "O resto do setup fica como está.")
             return {"titulo": _titulo(itens), "frase": frase, "itens": itens, "folha": True}
     if testes and not mud and not pedido:  # o que lhe dá trabalho não espera pelo veredicto do tempo
@@ -355,6 +365,14 @@ def _agora(res) -> dict:
                "camber_f": ["camber_lf", "camber_rf"], "camber_r": ["camber_lr", "camber_rr"]}
         mud = [{"pids": ids.get(m["id"], []), "nome": m["titulo"], "atual": m["de"], "proposto": m["para"], "porque": m["porque"],
                 "origem": m.get("nota")} for m in (res.get("arranque") or {}).get("mudancas", [])]
+    mudou = res.get("mudou") or {}
+    if mudou and not mud:
+        # na garagem já está outro setup: o que as últimas voltas pediam era para o de antes
+        agora_ = _no_carro(res)
+        js = _juntas([(pid, a, agora_[pid].value.raw) for pid, a in mudou.items()])
+        feitas = _lista(f"{_nome(p, params=agora_).lower()} de {_v(a)} para {_v(b)}" for p, a, b in js) if len(js) <= 3 else f"{len(js)} coisas"
+        return {"titulo": "Agora conduz", "itens": [], "folha": True,
+                "frase": f"Desde as últimas voltas mudaste {feitas}. Conduz com o carro assim: o que a app pedir a seguir sai das voltas com este setup."}
     if mud:
         itens = [_da_folha(m, res) for m in mud]
         frase = ("Faz todas antes de saíres: foram escolhidas para funcionar em conjunto." if len(itens) > 1 else "Só esta. O resto do setup fica como está.")
@@ -415,6 +433,8 @@ def _acrescenta(res, itens) -> tuple[list, str]:
     ja = {canon(pid) for m in itens for pid in m["pids"]}
     sugg = [s for s in sugg if s.remedy.base not in ULTIMOS and not any(canon(p.pid) in ja for p, *_ in s.changes)]
     if not sugg or last is None:
+        return [], ""
+    if res.get("mudou"):  # as voltas foram com outro setup, que já não é o da garagem
         return [], ""
     if any(_partes(pid)[0] in EQUILIBRIO for m in itens for pid in m["pids"]):
         nomes = _lista(dict.fromkeys(_nome([p.pid for p, *_ in s.changes], params=res["params"]).lower() for s in sugg))
@@ -500,7 +520,10 @@ def _ultimo(res) -> str:
     if not cls:
         return ""
     varias = len(_juntas(ev["changes"])) > 1
-    if ev.get("revert"):
+    garagem = {pid: p.value.raw for pid, p in _no_carro(res).items() if p.value is not None}
+    if ev.get("revert") and all(garagem.get(p) == a for pids, a, _ in _juntas(ev["changes"]) for p in pids):
+        cls, txt, ic = "", "A última mudança não resultou e já voltaste atrás.", "M2 9l5 6L16 3"
+    elif ev.get("revert"):
         volta = _lista(f"{_nome(p, params=res['params'])} em {_v(a)}" for p, a, _ in _juntas(ev["changes"]))
         txt = f"{'As últimas mudanças, em conjunto, não resultaram' if varias else 'A última mudança não resultou'}. Volta a pôr {volta}."
         ic = "M2 2l14 14M16 2L2 16"
@@ -633,7 +656,7 @@ def _objetivo(res, ag) -> str:
     linhas = list(o["linhas"])
     if ag.get("pronto") and o["tipo"] != "qualificacao" and not o["evoluiu"]:  # só no fim, nunca antes de o setup estar pronto
         linhas.insert(-1, ("nao_sei", "O setup está pronto. Quando quiseres confirmá-lo, faz uma saída longa, como na corrida: a app vê se o carro muda do princípio para o fim."))
-    fuel = res["params"].get("fuel")
+    fuel = _no_carro(res).get("fuel")
     teste = f"<p class='calmo'>Enquanto testas o setup, deixa os {_e(_v(fuel.value.raw))} que tens: só assim os tempos se comparam.</p>" if fuel is not None and fuel.value else ""
     return (f"<section class='obj'><h2>{_e(o['nome'])}</h2><dl>" + "".join(f"<div><dt class='{k}'>{rot[k]}</dt><dd>{''.join(f'<p>{_e(t)}</p>' for q, t in linhas if q == k)}</dd></div>" for k in rot if any(q == k for q, _ in linhas)) + f"</dl>{teste}</section>")
 

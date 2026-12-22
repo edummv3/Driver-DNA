@@ -35,7 +35,8 @@ def test_sem_saber_o_lado_nao_se_culpa_a_mudanca_por_ruido(tmp_path):
     st = [_stint(_setup("4"), B4, 0.25, ruido=1.5, semente=1), _stint(_setup("5"), PERTO, 0.0, ruido=1.5, semente=2)]
     r = _res(tmp_path, st, "traseira")
     testes = [it for it in r["completo"]["folha"] if it.get("por_testar")]
-    assert testes and conforto.desfaz("traseira", testes, st, r["table"].spec) == ([], None)
+    volta, zona = conforto.desfaz("traseira", testes, st, r["table"].spec)
+    assert [it.get("sem_certeza") for it in volta] == [True] and zona is None  # volta-se ao de antes, sem dizer que é a causa
 
 
 def test_depois_de_desfazer_a_folha_nao_pede_a_mudanca_outra_vez(tmp_path):
