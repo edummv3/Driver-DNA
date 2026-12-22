@@ -3,6 +3,7 @@
 import json
 from types import SimpleNamespace
 
+from driverdna.setup import objetivo
 from driverdna.setup.params import read_setup
 from driverdna.setup.report import agora
 from driverdna.setup.setup_completo import gerar
@@ -58,3 +59,14 @@ def test_plano_acaba_quando_ha_voltas_que_cheguem(tmp_path):
         l.lap_time = 106.5  # bem mais lento do que antes: há resposta
     f = gerar(CAR, TRACK, {"track_c": 24, "wet": False}, _setup(arb_r="4"), table, [_stint(_setup(), 10), lento])
     assert f["alvo"] is None  # agora mandam as voltas, não o plano
+
+
+def test_plano_so_aparece_no_setup_do_seu_tipo(tmp_path):
+    table = _plano(tmp_path)  # sem tipo: é de corrida
+    ver = lambda tipo: (gerar(CAR, TRACK, {"track_c": 24, "wet": False}, _setup(), table, [_stint(_setup(), 10)], tipo=tipo)["alvo"] or {}).get("titulo")
+    assert [ver(t) for t in ("", "corrida", "qualificacao", "endurance")] == [PLANO["titulo"], PLANO["titulo"], None, None]
+    objetivo.escolher(tmp_path, CAR, TRACK, "qualificacao")
+    assert ver(None) is None  # sem dizer o tipo, vale o setup aberto na app
+    quali = dict(PLANO, tipo="qualificacao", titulo="Plano da qualificação")
+    (table.path.parent / "alvo.json").write_text(json.dumps([PLANO, quali]), encoding="utf-8")
+    assert [ver(t) for t in ("corrida", "qualificacao", "endurance")] == [PLANO["titulo"], quali["titulo"], None]

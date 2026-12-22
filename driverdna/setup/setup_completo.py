@@ -689,8 +689,9 @@ def feitas_alvo(alvo: dict, stints) -> int:
     return sum(1 for l in s.laps if l.meta.get("valid", True) and not l.meta.get("motivo") and l.meta.get("volta_stint", aquece + 1) > aquece)
 
 
-def ler_alvo(table, track: str, stints=None) -> dict | None:
-    """O plano deste carro (setup/<carro>/alvo.json), se for para esta pista e ainda não tiver sido conduzido."""
+def ler_alvo(table, track: str, stints=None, tipo: str = "") -> dict | None:
+    """O plano deste carro (setup/<carro>/alvo.json), se for para esta pista e este tipo de setup e ainda não tiver
+    sido conduzido. O ficheiro tem um plano ou uma lista deles; um plano sem "tipo" é de corrida (são anteriores aos tipos)."""
     import json
     from pathlib import Path
 
@@ -698,9 +699,9 @@ def ler_alvo(table, track: str, stints=None) -> dict | None:
         a = json.loads((Path(table.path).parent / ALVO).read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError, AttributeError):
         return None
-    if not (a.get("pista") and a["pista"].lower() in (track or "").lower() and a.get("valores")):
-        return None
-    return None if cumprido(a, stints) else a
+    serve = lambda p: (isinstance(p, dict) and p.get("pista") and p["pista"].lower() in (track or "").lower() and p.get("valores")  # noqa: E731
+                       and (not tipo or tipo == p.get("tipo", "corrida")))  # sem tipo escolhido ainda, o plano vale na mesma
+    return next((p for p in (a if isinstance(a, list) else [a]) if serve(p) and not cumprido(p, stints)), None)
 
 
 def aplica_alvo(folha: list, params: dict, alvo: dict) -> None:
@@ -925,11 +926,13 @@ def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, re
         amort = None
     _fica(params, folha, alturas=not medida, amort=amort)
     _combustivel(params, stints, folha, bool(cond.get("wet")))
-    alvo = ler_alvo(table, track, stints)
+    raiz = Path(table.path).parent.parent.parent if getattr(table, "path", None) is not None else None
+    if tipo is None:
+        tipo = objetivo.ativo(raiz, car, track) if raiz is not None else ""
+    alvo = ler_alvo(table, track, stints, tipo)
     if alvo:
         aplica_alvo(folha, params, alvo)
     _com_exemplos(folha, params, exemplos)
-    raiz = Path(table.path).parent.parent.parent if getattr(table, "path", None) is not None else None
     obj = objetivo.plano(objetivo.ler(raiz, car, track, tipo), stints, params, last, bool(cond.get("wet")))
     folha.sort(key=lambda it: ORDEM_TEMAS.index(it["tema"]) if it["tema"] in ORDEM_TEMAS else 99)
     mudancas = [it for it in folha if it["muda"]]
