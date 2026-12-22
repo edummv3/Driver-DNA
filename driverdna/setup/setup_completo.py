@@ -29,6 +29,7 @@ import statistics
 from dataclasses import replace
 from pathlib import Path
 
+from . import amortecedores
 from .params import Param, parse_value
 
 # Perfil de cada pista: o que manda no setup. "apoio" decide a asa; "corretores" os amortecedores.
@@ -468,7 +469,7 @@ def _aero_medida(params, table, cj, out):
         out.append(it)
 
 
-def _fica(params, out, alturas=True):
+def _fica(params, out, alturas=True, amort=None):
     """O que fica como está, e porquê (para o piloto saber que foi visto)."""
     fixos = [
         ("toe_front_f", "Pneus e geometria", "Convergência dianteira", "Ajuda a curvar nas chicanes lentas. Menos negativa só se quiseres +1 km/h na reta.", "média", "Manual p. 14"),
@@ -487,12 +488,19 @@ def _fica(params, out, alturas=True):
         f = " ".join(d.value.raw.split()[0] for d in damp[:4])
         r = " ".join(d.value.raw.split()[0] for d in damp[4:])
         it = _item("Suspensão", "Amortecedores (LSC HSC LSR HSR)", damp[0], "iguais",
-                   "Ficam: ainda não há sinal de que estejam mal. Se o carro saltar nos corretores, é o primeiro grupo a mexer (ver afinação).",
-                   "baixa", "Manual p. 20", "visto", [d.pid for d in damp])
+                   _porque_amort(amort), "média" if (amort or {}).get("linhas") else "baixa", "Manual p. 20", "visto", [d.pid for d in damp])
         it["atual"] = f"frente {f} · trás {r}"
         it["proposto"] = it["atual"]
         it["muda"] = False
         out.append(it)
+
+
+def _porque_amort(am: dict | None) -> str:
+    if am and am["mudar"]:
+        return f"{am['titulo']}. {am['porque']} Não mudes já: faz esta folha primeiro e, se continuar, vê o ecrã Afinar."
+    if am and am["linhas"]:
+        return f"{am['titulo']}. {am['porque']}"
+    return "Ficam: ainda não os medi com este setup."
 
 
 def _caixa(params, table, last, ref, out):
@@ -583,7 +591,7 @@ def aplica_alvo(folha: list, params: dict, alvo: dict) -> None:
                            alvo.get("confianca", {}).get(pid, "média"), alvo.get("fonte", "Plano escolhido"), "visto"))
 
 
-def afinacao(params: dict, folha: list, table, pf: dict | None) -> list[dict]:
+def afinacao(params: dict, folha: list, table, pf: dict | None, amort: dict | None = None) -> list[dict]:
     """Grupos de mudanças para o stint seguinte, pelo que o carro fizer. Valores calculados a partir da folha."""
     nova = dict(params)
     for it in folha:
@@ -617,11 +625,16 @@ def afinacao(params: dict, folha: list, table, pf: dict | None) -> list[dict]:
          "faz": [passo("tc", +1, "Controlo de tração"), passo("diff_preload", -1, "Pré-carga do diferencial")],
          "porque": "Mais TC corta a patinagem; menos pré-carga suaviza a passagem para o acelerador (manual p. 15 e 19)."},
     ]
-    if pf.get("corretores") == "altos":
+    # amortecedores medidos: só a mudança com prova; por medir, fica a da teoria nas pistas de corretores altos
+    if amort and amort["linhas"]:
+        if amort["mudar"]:
+            grupos.append({"se": "O carro salta ou perde-se nos corretores" if amort["situacao"] == "corretores" else "A traseira foge a travar",
+                           "faz": amort["mudar"], "medido": True, "porque": f"{amort['titulo']}. {amort['porque']}"})
+    elif pf.get("corretores") == "altos":
         grupos.append({"se": f"O carro salta ou perde a frente nos corretores ({pf.get('lentas', 'chicanes')})",
                        "faz": [passo(x, 3 * k if (k := _cliques(table, x, "undamping")) else None, f"Compressão rápida ({lado})", "menos amortecimento")
                                for x, lado in (("hsc_f", "frente"), ("hsc_r", "trás"))],
-                       "porque": "Menos amortecimento de compressão rápida deixa a roda subir o corretor sem levantar o carro (manual p. 20)."})
+                       "porque": "Menos amortecimento de compressão rápida deixa a roda subir o corretor sem levantar o carro (manual p. 20). A app ainda não mediu os teus amortecedores: experimenta e compara."})
     for g in grupos:
         g["faz"] = [x for x in g["faz"] if x]
     return [g for g in grupos if g["faz"]]
@@ -746,7 +759,14 @@ def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, re
     _cambagem(params, table, folha, medido, voltas)
     _pressoes(params, table, ref, cond, folha, exemplos)
     _caixa(params, table, last, ref, folha)
-    _fica(params, folha, alturas=not medida)
+    try:
+        amort = amortecedores.estado(table, track, params, last.diag if last else None)
+    except Exception:  # sem amortecedores a folha continua a valer
+        import traceback
+
+        traceback.print_exc()
+        amort = None
+    _fica(params, folha, alturas=not medida, amort=amort)
     _combustivel(params, stints, folha)
     alvo = ler_alvo(table, track)
     if alvo:
@@ -757,7 +777,7 @@ def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, re
     tempo = tempo_esperado(ref, cond) if ref and cond else None
     return {"carro": car, "pista": track, "perfil": pf, "ref": ref, "condicoes": cond, "tempo": tempo,
             "base": {"melhor": med["melhor"], "media_top": med["media_top"], "n": med["n"], "track_c": med.get("track_c")} if med else None,
-            "folha": folha, "mudancas": mudancas, "afinacao": afinacao(params, folha, table, pf),
+            "folha": folha, "mudancas": mudancas, "afinacao": afinacao(params, folha, table, pf, amort), "amortecedores": amort,
             "alvo": {"titulo": alvo.get("titulo", ""), "nota": alvo.get("nota", "")} if alvo else None,
             "exemplos": [{"nome": e.get("nome", ""), "origem": e.get("origem", "")} for e in exemplos],
             "nao_sei": _nao_sei(table, pf, exemplos, med)}

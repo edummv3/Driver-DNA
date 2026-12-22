@@ -469,13 +469,14 @@ def _pg_afinar(res, ag) -> str:
     viu = {"traseira": any(s.kind == "OS" and s.cls == "rapida" for s in sint), "frente": any(s.kind == "US" and s.phase == "meio" for s in sint),
            "tracao": any(s.kind == "OS" and s.phase == "saida" for s in sint)}
     tipos = [_tipo(g["se"]) for g in gs]
-    ativo = next((i for i, t in enumerate(tipos) if viu.get(t)), 0)
+    medido = [bool(g.get("medido") or viu.get(t)) for g, t in zip(gs, tipos)]
+    ativo = next((i for i, m in enumerate(medido) if m), 0)  # os amortecedores vêm no fim da lista: são o último passo
     bot, pan = [], []
     for i, (g, t) in enumerate(zip(gs, tipos)):
         m = re.match(r"(.*?)\s*\((.*)\)$", g["se"])
         se, onde = m.groups() if m else (g["se"], "")
         onde = "" if onde.startswith("curvas") or onde == "chicanes" else onde
-        nota = "<small class='medido'>A app mediu isto nas tuas voltas</small>" if viu.get(t) else ""
+        nota = "<small class='medido'>A app mediu isto nas tuas voltas</small>" if medido[i] else ""
         bot.append(f"<button role='tab' data-abre='a{i}' aria-selected='{'true' if i == ativo else 'false'}'>{desenho.sintoma(t)}"
                    f"<span>{_e(se)}{f'<small>{_e(onde)}</small>' if onde else ''}{nota}</span></button>")
         its = []
@@ -689,6 +690,27 @@ def _lado(z, al, titulo) -> str:
     return "".join(h) + "</svg>"
 
 
+AMORT = {("frente", "comp_rapida"): "A frente a subir o corretor", ("frente", "ext_rapida"): "A frente a descer do corretor",
+         ("tras", "comp_rapida"): "A traseira a subir o corretor", ("tras", "ext_rapida"): "A traseira a descer do corretor",
+         ("frente", "comp_lenta"): "A frente a mergulhar", ("tras", "ext_lenta"): "A traseira a levantar"}
+
+
+def _amortecedores(res) -> str:
+    """Duros ou macios demais, medido na telemetria (setup/amortecedores.py)."""
+    am = (res.get("completo") or {}).get("amortecedores") or {}
+    if not am.get("linhas"):
+        return (f"<div class='vazio'><h2>{_e(am.get('titulo') or 'Ainda não medi os amortecedores')}</h2>"
+                f"<p>{_e(am.get('porque') or 'Faz algumas voltas com a telemetria ligada (Alt+L) e sai do carro.')}</p></div>")
+    blocos = []
+    for sit, tit in (("corretores", "Nos corretores"), ("travagem", "A travar")):
+        ls = "".join(f"<tr><td>{AMORT[(x['eixo'], x['nome'])]}</td><td class='n {'res' if x['fora'] else ''}'>"
+                     f"{ {'duro': 'dura demais', 'macio': 'macia demais', 'bem': 'bem', 'nao_sei': 'ainda não sei'}[x['estado']]}</td></tr>"
+                     for x in am["linhas"] if x["situacao"] == sit)
+        blocos.append(f"<div><h2>{tit}</h2><table>{ls}</table></div>")
+    fim = " A mudança a fazer está no ecrã Afinar." if am["mudar"] else ""
+    return (f"<div class='cab'><h1>{_e(am['titulo'])}</h1><p>{_e(am['porque'])}{fim}</p></div><div class='dois'>{''.join(blocos)}</div>")
+
+
 def _nome_reta(row, diag):
     corner, _ = _corner_before(row["start_m"], diag)
     return f"Reta depois de {diag.onde([corner])}" if corner else f"Reta aos {row['start_m']:.0f} m"
@@ -738,7 +760,7 @@ def _retas(res) -> str:
 def _pg_carro(res) -> str:
     falta = f"<div class='vazio'><h2>Ainda não há voltas que cheguem</h2><p>Faz {ALVO_VOLTAS} voltas limpas com o mesmo setup e a app mostra aqui o que o carro faz em cada curva.</p></div>"
     tem = res.get("last") is not None
-    temas = [("eq", "Equilíbrio", _equilibrio(res) if tem else falta), ("pn", "Pneus", _pneus(res)), ("al", "Alturas", _alturas(res)), ("re", "Retas", _retas(res) if tem else falta)]
+    temas = [("eq", "Equilíbrio", _equilibrio(res) if tem else falta), ("pn", "Pneus", _pneus(res)), ("al", "Alturas", _alturas(res)), ("am", "Amortecedores", _amortecedores(res)), ("re", "Retas", _retas(res) if tem else falta)]
     return ("<div data-grupo><div class='temas' role='tablist'>" +
             "".join(f"<button role='tab' data-abre='{k}' aria-selected='{'false' if i else 'true'}'>{t}</button>" for i, (k, t, _) in enumerate(temas)) + "</div>" +
             "".join(f"<div data-painel='{k}'{' hidden' if i else ''}>{c}</div>" for i, (k, _, c) in enumerate(temas)) + "</div>")

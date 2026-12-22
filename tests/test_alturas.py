@@ -27,7 +27,7 @@ def _yaml(car=CAR, asa="7.5°", frente="51.8 mm", tras="57.7 mm") -> bytes:
             + f"  Rear:\n   RearWingAngle: {asa}\n...\n").encode()
 
 
-def _ibt(path, yml=None, alturas=True, fechado=True, toque=0):
+def _ibt(path, yml=None, alturas=True, fechado=True, toque=0, extra=None):
     """Um .ibt pequeno: 5 s de reta, 5 s de curva rápida e 5 s de travagem."""
     n = 300
     z = lambda reta, curva, trav: np.repeat([reta, curva, trav], n).astype("<f4")
@@ -39,6 +39,10 @@ def _ibt(path, yml=None, alturas=True, fechado=True, toque=0):
             c[f"{lado}RrideHeight"] = z(0.039, 0.043, 0.055) + np.float32(d)
         c["CFSRrideHeight"] = z(0.024, 0.034, 0.007)
         c["CFSRrideHeight"][:toque] = 0.0
+    if extra:  # canais inteiros de outra simulação, no lugar dos de cima
+        n = len(extra["Speed"]) // 3
+        c = {k: np.resize(v, 3 * n) for k, v in c.items()}
+        c.update({k: v[:3 * n].astype({"b": "?", "i": "<i4", "f": "<f4"}[v.dtype.kind]) for k, v in extra.items()})
     dt = np.dtype([(k, v.dtype.str) for k, v in c.items()])
     linhas = np.empty(3 * n, dt)
     for k, v in c.items():
