@@ -3,7 +3,7 @@
 Usa só a API oficial (https://garage61.net/developer) com o token pessoal do piloto:
 - a API devolve apenas o que a conta dele pode ver. Sem uma aprovação extra da Garage 61 para a
   aplicação, isso são as voltas dele e as dos colegas de equipa;
-- faz uma pesquisa por carro e pista e descarrega uma só volta. Se a Garage 61 pedir para
+- faz uma pesquisa por carro e pista e descarrega uma só volta, com um máximo de pedidos por dia. Se a Garage 61 pedir para
   esperar (429), espera;
 - o token fica só neste PC, cifrado com a conta do Windows. Nunca vai para os registos,
   para o relatório nem para os ficheiros das voltas.
@@ -28,6 +28,8 @@ from . import referencia
 API = "https://garage61.net/api/v1"
 MARGEM = 0.02  # a referência é no máximo 2% mais rápida: a do recorde do mundo pouco ensina a quem está longe
 OUTRA_VEZ_S = 1800.0  # sem resultado, só volta a perguntar pela mesma pista passado este tempo
+ENTRE_S = 600.0  # mesmo com a melhor volta a baixar, uma pesquisa por pista de 10 em 10 minutos no máximo
+PEDIDOS_DIA = 60  # a Garage 61 pede para não exagerar, senão desliga a integração; um dia normal gasta uns 10
 VALE_S = 7 * 86400.0  # ao fim de uma semana procura uma referência mais recente
 # pistas onde há sempre muitas voltas: se aí não aparecer nenhum desconhecido, é a chave que não deixa ver
 CONHECIDAS = ("monza", "spa", "watkins")
@@ -182,9 +184,23 @@ class Garage61:
         self._f_alcance.unlink(missing_ok=True)
         self._eu, self.nota = None, ""
 
+    def _conta(self) -> None:
+        """Conta os pedidos do dia, também entre arranques da app, e pára no máximo."""
+        f, hoje = self.ficheiro.with_name("pedidos.json"), time.strftime("%Y-%m-%d")
+        try:
+            dia, n = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            dia, n = hoje, 0
+        n = int(n) if dia == hoje else 0
+        if n >= PEDIDOS_DIA:
+            raise Erro61("Por hoje a app já fez os pedidos que pode à Garage 61. Amanhã volta a procurar sozinha.")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps([hoje, n + 1]), encoding="utf-8")
+
     def _pede(self, rota: str, token: str | None = None, **params) -> bytes:
         if time.time() < self._espera:
             raise Erro61("A Garage 61 pediu para esperar um pouco. A app volta a tentar sozinha.")
+        self._conta()
         url = self.api + rota + ("?" + urllib.parse.urlencode(params) if params else "")
         r = urllib.request.Request(url, headers={"User-Agent": "DriverDNA"})
         # 'unredirected': se a resposta mandar para outro endereço, o token não vai atrás
@@ -245,7 +261,7 @@ class Garage61:
             if info and (info.get("tempo") or 0) < melhor and agora - info.get("hora", 0) < VALE_S:
                 return False
             hora, antes = self._tentou.get((carro, pista), (0.0, None))
-            if agora < self._espera or agora - hora < OUTRA_VEZ_S and antes == melhor:
+            if agora < self._espera or agora - hora < (OUTRA_VEZ_S if antes == melhor else ENTRE_S):
                 return False
             self._tentou[(carro, pista)] = (agora, melhor)
             self.nota = "A procurar uma volta de referência na Garage 61."

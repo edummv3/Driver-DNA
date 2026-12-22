@@ -200,3 +200,27 @@ def test_teste_que_falha_nao_desliga_a_chave(g61):
     est["travao"] = 40
     g.testar()
     assert g.ligado and "ainda não consegui testar" in g.alcance and "esperar" in g.nota
+
+
+def test_poucos_pedidos_por_dia_mesmo_reabrindo_a_app(g61, monkeypatch):
+    g, est, meta, _ = g61
+    monkeypatch.setattr(G, "PEDIDOS_DIA", 6)
+    g.ligar(TOKEN)
+    for _ in range(5):
+        g.testar()
+    assert len(est["pedidos"]) == 6 and "Por hoje" in g.nota and g.ligado
+    outra = G.Garage61(g.dados, g.api)
+    assert not outra.procura(meta) and len(est["pedidos"]) == 6
+    monkeypatch.setattr(G.time, "strftime", lambda f: "2099-01-01")
+    outra.testar()
+    assert len(est["pedidos"]) > 6
+
+
+def test_melhorar_a_volta_nao_dispara_pesquisas_seguidas(g61, monkeypatch):
+    g, est, meta, melhor = g61
+    est["voltas"] = []
+    g.ligar(TOKEN)
+    g.procura(meta)
+    n = len(est["pedidos"])
+    monkeypatch.setattr(R, "melhor_tempo", lambda *a: melhor - 0.1)
+    assert not g.procura(meta) and len(est["pedidos"]) == n
