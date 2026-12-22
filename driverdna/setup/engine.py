@@ -82,6 +82,7 @@ def aero_medida(table, car: str, track: str, stints: list, pastas=None):
     from . import alturas as alt
     from .arranque import referencia
     from .params import to_raw_dict
+    from .setup_completo import asa_manual, com_manual
     from .straights import compare, vmax_sem_vacuo
 
     alt.atualiza(table, car, pastas)
@@ -96,7 +97,13 @@ def aero_medida(table, car: str, track: str, stints: list, pastas=None):
             limpas, comp = [l for l in st.laps if l.meta.get("valid", True)], st.laps[0].meta.get("track_length", 0)
             retas = {**compare(limpas, comp, car), "vmax_sem_vacuo": vmax_sem_vacuo(limpas, comp)}
         al = alt.ultimas(table, track, atual)
-        return al, alt.conjunto(params, table, al, st.diag if st else None, retas, ref, stints)
+        diag = st.diag if st else None
+        cj = alt.conjunto(params, table, al, diag, retas, ref, stints)
+        # com o carro sem pedir nada, a asa parte do apoio que o manual dá à pista (só há tabela para GT3 em seco)
+        gt3 = (table.spec.get("class") or ("GT3" if "gt3" in car.lower() else "")) == "GT3"
+        if gt3 and not (stints and (stints[-1].cond or {}).get("wet")):
+            cj = com_manual(cj, asa_manual(params, table, track, diag, stints), bool(diag and alt._perde_na_reta(diag, retas, ref)))
+        return al, cj
 
     return decide
 

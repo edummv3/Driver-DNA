@@ -29,16 +29,18 @@ import statistics
 from dataclasses import replace
 from pathlib import Path
 
+from . import amortecedores
 from .params import Param, parse_value
 
-# Perfil de cada pista: o que manda no setup. "apoio" decide a asa; "corretores" os amortecedores.
+# Perfil de cada pista já andada: "desvio_equilibrio_pct" decide a asa de partida; "corretores" os amortecedores.
+# "apoio" é o da tabela dos manuais.
 PERFIS = {
     "monza": {
-        "nome": "Monza", "apoio": "baixo", "corretores": "altos",
+        "nome": "Monza", "apoio": "médio", "corretores": "altos",
         # quanto do apoio se passa para a frente em relação à asa máxima (pontos de %)
         "desvio_equilibrio_pct": 2.0,
         "lentas": "1.ª chicane, Roggia", "medias": "Lesmo 1 e 2", "rapidas": "Curva Grande, Ascari, Parabólica",
-        "resumo": "Pista de pouco apoio: retas longas, travagens fortes para chicanes lentas com corretores altos, "
+        "resumo": "Pista de apoio médio (manual do iRacing): retas longas, travagens fortes para chicanes lentas com corretores altos, "
                   "e três curvas rápidas onde a traseira tem de ficar quieta.",
     },
 }
@@ -53,7 +55,7 @@ def perfil(track: str) -> dict | None:
 
 def perfil_manual(track: str, classe: str = "GT3") -> dict | None:
     """Nível de apoio da tabela dos manuais oficiais (igual em todos os GT3). Só um ponto de partida para quando
-    ainda não há voltas: nunca decide a asa sozinho (em Monza, p.ex., a telemetria e o teste a 7,5° prevalecem)."""
+    ainda não há voltas: a asa de partida sai daqui (asa_manual) e as voltas afinam-na."""
     import json
 
     f = Path(__file__).resolve().parent / f"pistas_apoio_{classe.lower()}.json"
@@ -67,8 +69,8 @@ def perfil_manual(track: str, classe: str = "GT3") -> dict | None:
     if nome is None:
         return None
     return {"nome": nome, "apoio": tab[nome], "manual": True,
-            "resumo": f"Os manuais do iRacing dão {nome} como pista de apoio {tab[nome]}. É só um ponto de partida: "
-                      "as mudanças saem do que o carro faz nas tuas voltas."}
+            "resumo": f"Os manuais do iRacing dão {nome} como pista de apoio {tab[nome]}. É daí que a asa parte; "
+                      "depois afina-se pelo que o carro faz nas tuas voltas."}
 
 
 # Fração da volta (em tempo) com o acelerador a fundo. Quase não depende da asa (ao contrário da velocidade máxima),
@@ -238,8 +240,8 @@ def _asa(params, table, pf, ref, cond, base_params, out, estado):
     if not (wing and wing.value.is_number and md.get("wing")):
         return
     k = am.get("pct_frente_por_grau_asa")
-    if pf and pf.get("apoio") == "baixo" and k:
-        desvio = pf.get("desvio_equilibrio_pct", 2.0)
+    if pf and pf.get("desvio_equilibrio_pct") and k:
+        desvio = pf["desvio_equilibrio_pct"]
         if (cond or {}).get("track_c", 0) >= 40:
             desvio -= 0.25  # com calor o manual pede mais apoio: fica um pouco mais perto do máximo
         graus = desvio / abs(k)
@@ -252,7 +254,7 @@ def _asa(params, table, pf, ref, cond, base_params, out, estado):
         estado["asa_alvo"] = alvo
         shift_atual = (md["wing"] - wing.value.num) * abs(k)
         shift_novo = (md["wing"] - alvo) * abs(k)
-        porque = (f"{pf['nome']} pede pouco apoio, mas a traseira tem de aguentar as curvas rápidas ({pf['rapidas']}). "
+        porque = (f"{pf['nome']} não pede o apoio todo, mas a traseira tem de aguentar as curvas rápidas ({pf['rapidas']}). "
                   f"Com {_n(alvo)}° passas ~{_n(shift_novo, 1)}% do apoio para a frente em relação à asa máxima ({_n(md['wing'])}°): "
                   "o carro roda melhor e ganha velocidade de ponta sem a traseira ficar leve.")
         if wing.value.num < alvo - 0.25:
@@ -266,6 +268,75 @@ def _asa(params, table, pf, ref, cond, base_params, out, estado):
                          am.get("src", "") + " " + t.get("downforce_src", ""), origem))
     else:
         out.append(_item("Aerodinâmica", "Asa traseira", wing, wing.value.raw, "Não tenho dados que cheguem deste carro ou desta pista para mudar a asa: fica a tua.", "baixa", ""))
+
+
+ASA_PASSO = 2.0  # graus de cada vez: 4 de uma vez soltou a traseira em pista (Monza, 20/12/2026)
+NIVEL_EN = {"alto": "high", "médio": "medium", "baixo": "low"}
+
+
+def _asas_do_jogo(table) -> dict:
+    """{nível: asa} dos setups oficiais do iRacing já carregados na garagem com este carro, em qualquer pista."""
+    import re
+
+    from .biblioteca import carrega
+
+    out = {}
+    if getattr(table, "path", None) is None:
+        return out
+    for e in carrega(Path(table.path).parent.parent.parent, table.spec["id"]):
+        nome, w = (e.get("nome") or "").lower(), e["params"].get("wing")
+        if w is None or not w.value.is_number or "wet" in nome:
+            continue
+        for pt, en in NIVEL_EN.items():
+            if re.search(rf"{en}[ _-]?(downforce|df)", nome):
+                out.setdefault(pt, []).append(w.value.num)
+    return {k: statistics.median(v) for k, v in out.items()}
+
+
+def asa_manual(params, table, track: str, diag=None, stints=None) -> dict | None:
+    """A asa de partida pelo nível de apoio que o manual dá à pista: {"apoio", "delta", "porque", "falta"}.
+
+    O manual só diz o nível; os graus são os dos setups do próprio jogo para esse nível. As voltas do piloto
+    mandam mais: não se tira asa com a traseira leve, nem se volta a uma asa já testada e pior."""
+    from .alturas import _ja_testado, _nas_rapidas, plataforma
+    from .params import to_raw_dict
+
+    wing = params.get("wing")
+    pm = perfil_manual(track, table.spec.get("class") or "GT3")
+    if pm is None or wing is None or wing.value is None or not wing.value.is_number:
+        return None
+    if (perfil(track) or {}).get("desvio_equilibrio_pct") and table.spec.get("targets", {}).get("aero_model", {}).get("pct_frente_por_grau_asa"):
+        return None  # asa já acertada em pista com este carro
+    niveis = pm["apoio"].split("/")
+    asas = _asas_do_jogo(table)
+    out = {"apoio": pm["apoio"], "nome": pm["nome"], "delta": 0.0, "porque": "", "falta": [n for n in niveis if n not in asas]}
+    if out["falta"]:
+        return out
+    lo, hi = min(asas[n] for n in niveis), max(asas[n] for n in niveis)
+    w = wing.value.num
+    d = lo - w if w < lo else hi - w if w > hi else 0.0
+    d = max(-ASA_PASSO, min(ASA_PASSO, d))
+    if abs(d) < 0.25:
+        return out
+    if diag is not None and _nas_rapidas(diag)[0] in (("solta", "leve") if d < 0 else ("frente",)):
+        return out
+    pl = plataforma(to_raw_dict(params))
+    if pl and _ja_testado(stints, pl[0] + d, pl[1], pl[2], *pl):
+        return out
+    faixa = f"{_n(lo)}°" if hi - lo < 1e-9 else f"{_n(lo)} a {_n(hi)}°"
+    out["delta"] = d
+    out["porque"] = (f"O manual do iRacing dá {pm['nome']} como pista de apoio {pm['apoio']}, e os setups do jogo para esse apoio usam {faixa}."
+                     + (" Vai por passos de 2 graus, para o carro não mudar demais de uma vez." if abs(d) >= ASA_PASSO and not lo <= w + d <= hi else "")
+                     + " Depois as tuas voltas dizem se fica.")
+    return out
+
+
+def com_manual(cj: dict, m: dict | None, perde: bool = False) -> dict:
+    """A decisão medida nas voltas, com a asa do manual quando a telemetria não pede nada."""
+    if not m or not m["delta"] or cj["estado"] not in ("fica", "por_medir") or (perde and m["delta"] > 0):
+        return cj
+    return {**cj, "estado": "muda", "titulo": "Menos asa, como a pista pede" if m["delta"] < 0 else "Mais asa, como a pista pede",
+            "porque": m["porque"], "asa": m["delta"], "frente": 0.0, "tras": 0.0}
 
 
 def _traseira_solta(last) -> str:
@@ -468,7 +539,7 @@ def _aero_medida(params, table, cj, out):
         out.append(it)
 
 
-def _fica(params, out, alturas=True):
+def _fica(params, out, alturas=True, amort=None):
     """O que fica como está, e porquê (para o piloto saber que foi visto)."""
     fixos = [
         ("toe_front_f", "Pneus e geometria", "Convergência dianteira", "Ajuda a curvar nas chicanes lentas. Menos negativa só se quiseres +1 km/h na reta.", "média", "Manual p. 14"),
@@ -487,12 +558,19 @@ def _fica(params, out, alturas=True):
         f = " ".join(d.value.raw.split()[0] for d in damp[:4])
         r = " ".join(d.value.raw.split()[0] for d in damp[4:])
         it = _item("Suspensão", "Amortecedores (LSC HSC LSR HSR)", damp[0], "iguais",
-                   "Ficam: ainda não há sinal de que estejam mal. Se o carro saltar nos corretores, é o primeiro grupo a mexer (ver afinação).",
-                   "baixa", "Manual p. 20", "visto", [d.pid for d in damp])
+                   _porque_amort(amort), "média" if (amort or {}).get("linhas") else "baixa", "Manual p. 20", "visto", [d.pid for d in damp])
         it["atual"] = f"frente {f} · trás {r}"
         it["proposto"] = it["atual"]
         it["muda"] = False
         out.append(it)
+
+
+def _porque_amort(am: dict | None) -> str:
+    if am and am["mudar"]:
+        return f"{am['titulo']}. {am['porque']} Não mudes já: faz esta folha primeiro e, se continuar, vê o ecrã Afinar."
+    if am and am["linhas"]:
+        return f"{am['titulo']}. {am['porque']}"
+    return "Ficam: ainda não os medi com este setup."
 
 
 def _caixa(params, table, last, ref, out):
@@ -583,7 +661,7 @@ def aplica_alvo(folha: list, params: dict, alvo: dict) -> None:
                            alvo.get("confianca", {}).get(pid, "média"), alvo.get("fonte", "Plano escolhido"), "visto"))
 
 
-def afinacao(params: dict, folha: list, table, pf: dict | None) -> list[dict]:
+def afinacao(params: dict, folha: list, table, pf: dict | None, amort: dict | None = None) -> list[dict]:
     """Grupos de mudanças para o stint seguinte, pelo que o carro fizer. Valores calculados a partir da folha."""
     nova = dict(params)
     for it in folha:
@@ -617,11 +695,16 @@ def afinacao(params: dict, folha: list, table, pf: dict | None) -> list[dict]:
          "faz": [passo("tc", +1, "Controlo de tração"), passo("diff_preload", -1, "Pré-carga do diferencial")],
          "porque": "Mais TC corta a patinagem; menos pré-carga suaviza a passagem para o acelerador (manual p. 15 e 19)."},
     ]
-    if pf.get("corretores") == "altos":
+    # amortecedores medidos: só a mudança com prova; por medir, fica a da teoria nas pistas de corretores altos
+    if amort and amort["linhas"]:
+        if amort["mudar"]:
+            grupos.append({"se": "O carro salta ou perde-se nos corretores" if amort["situacao"] == "corretores" else "A traseira foge a travar",
+                           "faz": amort["mudar"], "medido": True, "porque": f"{amort['titulo']}. {amort['porque']}"})
+    elif pf.get("corretores") == "altos":
         grupos.append({"se": f"O carro salta ou perde a frente nos corretores ({pf.get('lentas', 'chicanes')})",
                        "faz": [passo(x, 3 * k if (k := _cliques(table, x, "undamping")) else None, f"Compressão rápida ({lado})", "menos amortecimento")
                                for x, lado in (("hsc_f", "frente"), ("hsc_r", "trás"))],
-                       "porque": "Menos amortecimento de compressão rápida deixa a roda subir o corretor sem levantar o carro (manual p. 20)."})
+                       "porque": "Menos amortecimento de compressão rápida deixa a roda subir o corretor sem levantar o carro (manual p. 20). A app ainda não mediu os teus amortecedores: experimenta e compara."})
     for g in grupos:
         g["faz"] = [x for x in g["faz"] if x]
     return [g for g in grupos if g["faz"]]
@@ -680,7 +763,7 @@ def _com_exemplos(folha: list, params: dict, exemplos: list) -> None:
         it["porque"] = (it["porque"] + " " + texto_intervalo(c, p.value.decimals if p is not None else 1)).strip()
 
 
-def _nao_sei(table, pf, exemplos, med) -> list[str]:
+def _nao_sei(table, pf, exemplos, med, manual=None) -> list[str]:
     """O que a app ainda não sabe para este carro e pista: dito às claras em vez de inventar."""
     out = []
     if table.spec.get("generic"):
@@ -688,9 +771,10 @@ def _nao_sei(table, pf, exemplos, med) -> list[str]:
                    "nos amortecedores e no controlo de tração. Aí a app diz o efeito que procuras (por exemplo, mais macia) e o jogo mostra-te o lado.")
     if pf is None:
         out.append("Ainda não sei o tipo desta pista: faz 3 voltas limpas para a app o medir.")
-    elif pf.get("manual"):
-        out.append(f"Tipo de pista tirado dos manuais do iRacing (apoio {pf['apoio']}): é só um ponto de partida até haver voltas tuas.")
-    elif pf.get("auto"):
+    if manual and manual["falta"]:
+        out.append(f"O manual do iRacing pede apoio {manual['apoio']} nesta pista, mas não diz a asa em graus. Carrega na garagem, sem mexer em nada, "
+                   f"o setup do jogo de apoio {' e o de apoio '.join(manual['falta'])} (pasta iRacing Setups) e a app passa a sabê-la.")
+    if pf and pf.get("auto"):
         out.append("O tipo desta pista foi estimado pelas tuas voltas (não há perfil escrito para ela).")
     if not exemplos:
         out.append("Não há setups de referência deste carro nesta pista. Carrega na garagem o setup oficial do iRacing "
@@ -713,8 +797,10 @@ def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, re
             pf = perfil_auto(track, stints)
         except Exception:  # o perfil estimado nunca pode impedir a folha
             pf = None
-    if pf is None:  # sem voltas: o manual, só como ponto de partida
-        pf = perfil_manual(track, table.spec.get("class") or ("GT3" if "gt3" in car.lower() else ""))
+    if perfil(track) is None:  # o apoio é o do manual; das voltas ficam as curvas lentas, médias e rápidas
+        pm = perfil_manual(track, table.spec.get("class") or ("GT3" if "gt3" in car.lower() else ""))
+        if pm:
+            pf = {**{k: v for k, v in (pf or {}).items() if k != "auto"}, **pm}
     ref = referencia(car, track, refs)
     exemplos = []
     if getattr(table, "path", None) is not None:
@@ -732,6 +818,8 @@ def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, re
         folha.append({"tema": "Pneus e geometria", "nome": "Chuva", "pids": [], "atual": "", "proposto": "", "muda": False,
                       "porque": "Pista molhada: esta folha é para seco. " + ", ".join(["Pneus Wet", *gama]) + ".", "confianca": "alta",
                       "fonte": "Manual p. 12 e 15", "origem": ""})
+    gt3 = (table.spec.get("class") or ("GT3" if "gt3" in car.lower() else "")) == "GT3"
+    manual = asa_manual(params, table, track, last.diag if last else None, stints) if gt3 and not cond.get("wet") else None
     medida = bool(aero and aero["estado"] != "nao_sei" and not cond.get("wet"))
     if medida:
         _aero_medida(params, table, aero, folha)
@@ -740,13 +828,26 @@ def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, re
     else:
         # só perfis escritos decidem a asa; o estimado e o do manual são informação
         _asa(params, table, pf if not ((pf or {}).get("auto") or (pf or {}).get("manual")) else None, ref, cond, base_params, folha, estado)
+        if manual and manual["delta"]:
+            wing = params["wing"]
+            alvo, origem = _valor_para(table, wing, wing.value.num + manual["delta"])
+            folha[:] = [it for it in folha if it["pids"] != ["wing"]]
+            folha.append(_item("Aerodinâmica", "Asa traseira", wing, alvo, manual["porque"], "média", "Manual, Setup Tips; setups oficiais do jogo", origem))
+            estado["asa_alvo"] = wing.value.num + manual["delta"]
     _mecanica(params, table, base_params, med, estado, folha, last)
     medido = stints[-1].params if stints else None  # o setup com que as temperaturas foram medidas
     voltas = sum(1 for l in stints[-1].laps if l.meta.get("motivo") != "boxes") if stints else None
     _cambagem(params, table, folha, medido, voltas)
     _pressoes(params, table, ref, cond, folha, exemplos)
     _caixa(params, table, last, ref, folha)
-    _fica(params, folha, alturas=not medida)
+    try:
+        amort = amortecedores.estado(table, track, params, last.diag if last else None)
+    except Exception:  # sem amortecedores a folha continua a valer
+        import traceback
+
+        traceback.print_exc()
+        amort = None
+    _fica(params, folha, alturas=not medida, amort=amort)
     _combustivel(params, stints, folha)
     alvo = ler_alvo(table, track)
     if alvo:
@@ -757,10 +858,10 @@ def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, re
     tempo = tempo_esperado(ref, cond) if ref and cond else None
     return {"carro": car, "pista": track, "perfil": pf, "ref": ref, "condicoes": cond, "tempo": tempo,
             "base": {"melhor": med["melhor"], "media_top": med["media_top"], "n": med["n"], "track_c": med.get("track_c")} if med else None,
-            "folha": folha, "mudancas": mudancas, "afinacao": afinacao(params, folha, table, pf),
+            "folha": folha, "mudancas": mudancas, "afinacao": afinacao(params, folha, table, pf, amort), "amortecedores": amort,
             "alvo": {"titulo": alvo.get("titulo", ""), "nota": alvo.get("nota", "")} if alvo else None,
             "exemplos": [{"nome": e.get("nome", ""), "origem": e.get("origem", "")} for e in exemplos],
-            "nao_sei": _nao_sei(table, pf, exemplos, med)}
+            "nao_sei": _nao_sei(table, pf, exemplos, med, manual)}
 
 
 def texto(folha: dict) -> str:

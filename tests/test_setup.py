@@ -280,6 +280,22 @@ class TestJuntas(unittest.TestCase):
         self.assertLess(sum(s.remedy.eff["meio"] for s in j), 0)  # continua a resolver a frente a meio
         self.assertTrue(all(s.junto for s in j[1:]))
 
+    def test_amortecedores_so_depois_de_asa_alturas_molas_e_barras(self):
+        """Ordem pedida pelo Eduardo: os amortecedores são o último passo, nunca à frente nem junto dos outros."""
+        from driverdna.setup.advisor import rank_remedies
+        amort, vistos = ("lsc", "lsr", "hsc", "hsr"), 0
+        with tempfile.TemporaryDirectory() as tmp:
+            t = SetupTable(Path(tmp), CAR)
+            for kind in ("US", "OS"):
+                for fase in ("entrada", "meio", "saida"):
+                    for cls in ("lenta", "media", "rapida"):
+                        d = self._diag((kind, fase, cls, 1.5))
+                        e = [x.remedy.base in amort for x in rank_remedies(d, read_setup(demo.BASE_SETUP_IMPERIAL), t)]
+                        vistos += any(e)
+                        self.assertEqual(e, sorted(e), (kind, fase, cls))
+                        self.assertFalse(any(x.remedy.base in amort for x in self._junta(d)[1:]))
+        self.assertTrue(vistos)
+
 
 class TestEfeitos(unittest.TestCase):
     def test_cada_mudanca_diz_o_que_faz(self):

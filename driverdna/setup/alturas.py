@@ -27,11 +27,12 @@ from pathlib import Path
 
 import numpy as np
 
+from . import amortecedores
 from .params import from_raw_dict, read_setup, to_raw_dict
 from .table import equivalencia
 
 FICHEIRO = "alturas.json"
-VERSAO = 1  # sobe quando o resumo muda: os ficheiros são lidos de novo
+VERSAO = 2  # sobe quando o resumo muda: os ficheiros são lidos de novo
 MIN_AMOSTRAS = 120  # 2 s a 60 Hz: com menos, a situação não conta
 TOQUE_MM = 2.0  # frente do fundo a menos disto do chão: está a tocar ou quase
 _TIPOS = {1: "?", 2: "<i4", 3: "<u4", 4: "<f4", 5: "<f8"}
@@ -80,21 +81,19 @@ def _carro(yml: str) -> str:
 
 
 def _canais(fh, cab: dict, tamanho: int) -> dict:
-    """{canal: valores} só dos canais precisos. Um carro sem alturas gravadas devolve {}."""
+    """{canal: valores} só dos canais precisos que o carro grava (alturas e amortecedores)."""
     fh.seek(cab["v_off"])
     b = fh.read(cab["n_vars"] * 144)
     onde = {}
     for i in range(cab["n_vars"]):
         tipo, desvio = struct.unpack_from("<ii", b, i * 144)
         onde[b[i * 144 + 16:i * 144 + 48].split(b"\0")[0].decode("ascii", "replace")] = (tipo, desvio)
-    if not all(c in onde for c in _CANAIS):
-        return {}
     n = (tamanho - cab["dados"]) // cab["linha"]
     if n <= 0:
         return {}
     with mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as m:
         return {c: np.ndarray((n,), _TIPOS[onde[c][0]], m, cab["dados"] + onde[c][1], (cab["linha"],)).copy()
-                for c in (*_CANAIS, *(["CFSRrideHeight"] if "CFSRrideHeight" in onde else []))}
+                for c in (*_CANAIS, "CFSRrideHeight", *amortecedores.CANAIS) if c in onde}
 
 
 def resume(d: dict) -> dict | None:
@@ -124,8 +123,8 @@ def resume(d: dict) -> dict | None:
     return out
 
 
-def ler(path: Path) -> dict:
-    """O que interessa de um .ibt: {"carro", "pista", "fechado", "setup", "resumo"} (resumo None se não servir)."""
+def ler(path: Path, entre_eixos: float = 2.7) -> dict:
+    """O que interessa de um .ibt: {"carro", "pista", "fechado", "setup", "resumo", "amort"} (None no que não servir)."""
     from ..sources.iracing import nome_pista
 
     path = Path(path)
@@ -133,9 +132,10 @@ def ler(path: Path) -> dict:
         cab = _cabecalho(fh)
         out = {"carro": _carro(cab["yaml"]), "pista": nome_pista(_seccao(cab["yaml"], "WeekendInfo")), "fechado": cab["fechado"]}
         params = read_setup(_seccao(cab["yaml"], "CarSetup"))
-        out["setup"] = {k: x for k, x in to_raw_dict(params).items() if k.startswith(("wing", "ride_height", "spring", "fuel"))}
+        out["setup"] = {k: x for k, x in to_raw_dict(params).items() if k.startswith(("wing", "ride_height", "spring", "fuel", *amortecedores.BASES))}
         canais = _canais(fh, cab, path.stat().st_size) if params else {}
-    out["resumo"] = resume(canais) if canais else None
+    out["resumo"] = resume(canais) if all(c in canais for c in _CANAIS) else None
+    out["amort"] = amortecedores.medir(canais, entre_eixos)
     return out
 
 
@@ -191,7 +191,7 @@ def atualiza(table, carro: str, pastas=None) -> int:
                 with open(f, "rb") as fh:  # o cabeçalho chega para saber se o jogo ainda o está a escrever
                     if not _cabecalho(fh)["fechado"]:
                         continue  # sem ler a telemetria toda (centenas de MB) a cada 20 s
-            s = ler(f)
+            s = ler(f, table.spec.get("wheelbase_m", 2.7))
         except OSError:  # preso por outro programa: tenta-se na próxima
             continue
         except Exception:  # estragado ou de outra versão: fica visto e a app segue
@@ -201,7 +201,7 @@ def atualiza(table, carro: str, pastas=None) -> int:
             continue
         meu = s.get("carro") == carro
         # dos outros carros guarda-se só que já foram vistos, para não os abrir outra vez
-        sessoes[f.name] = {"tag": tag, "quando": int(st.st_mtime), **({k: s[k] for k in ("pista", "setup", "resumo")} if meu else {})}
+        sessoes[f.name] = {"tag": tag, "quando": int(st.st_mtime), **({k: s[k] for k in ("pista", "setup", "resumo", "amort")} if meu else {})}
     if lidos:
         table.path.parent.mkdir(parents=True, exist_ok=True)
         p = table.path.parent / FICHEIRO
