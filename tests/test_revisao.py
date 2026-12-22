@@ -148,3 +148,33 @@ class Combustivel(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Ligacoes(unittest.TestCase):
+    """Revisão de 22/12/2026: ligações entre partes da app."""
+
+    def test_conta_da_aero_nao_se_repete_a_cada_20_s(self):
+        import tempfile
+
+        from driverdna.live import Ligacao
+
+        with tempfile.TemporaryDirectory() as d:
+            lig = Ligacao(Path(d), fonte=SimpleNamespace(on_setup=None))
+            chamadas = []
+            lig._decide = lambda params: chamadas.append(1) or ({"x": 1}, {"falta": []})
+            lig._stints = (("C", "P", 3, 0), [], None)
+            params = read_setup({"Chassis": {"Rear": {"WingAngle": "7.5°"}}})
+            for _ in range(5):
+                self.assertEqual(lig._aero(params)[1], {"falta": []})
+            self.assertEqual(len(chamadas), 1)
+            lig._stints = (("C", "P", 4, 0), [], None)  # volta nova: refaz
+            lig._aero(params)
+            self.assertEqual(len(chamadas), 2)
+            outro = read_setup({"Chassis": {"Rear": {"WingAngle": "8.5°"}}})
+            lig._aero(outro)  # setup novo: refaz
+            self.assertEqual(len(chamadas), 3)
+
+    def test_nomes_antigos_dos_ecras(self):
+        raiz = Path(__file__).resolve().parent.parent / "driverdna"
+        for f, txt in ((raiz / "janela.html", 'setup: "folha"'), (raiz / "ui" / "relatorio.js", "setup: 'folha'")):
+            self.assertIn(txt, f.read_text(encoding="utf-8"), f.name)
