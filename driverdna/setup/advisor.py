@@ -607,7 +607,8 @@ def _amort_medidos(sugg: list, amort: dict | None) -> list:
 
 
 def advise(diag: Diagnosis, params: dict[str, Param], table: SetupTable, history: list | None = None, arranque: list | None = None,
-           amort: dict | None = None) -> dict:
+           amort: dict | None = None, pedido: bool = False) -> dict:
+    """pedido: foi o piloto que disse o que lhe dá trabalho (conforto.dirige), por isso não se pára por falta de efeito no tempo."""
     from .arranque import sem_choque
 
     tested = set()
@@ -626,7 +627,7 @@ def advise(diag: Diagnosis, params: dict[str, Param], table: SetupTable, history
             sugg.sort(key=lambda s: (s.remedy.base in ULTIMOS, -s.score))
     n, lado = insistencia(history, table)
     parado = None
-    if not diag.fugas and n >= MAX_INSISTE and sugg and np.sign(sum(sugg[0].remedy.eff.values())) == lado:
+    if not pedido and not diag.fugas and n >= MAX_INSISTE and sugg and np.sign(sum(sugg[0].remedy.eff.values())) == lado:
         # Mais do mesmo só arrisca o outro extremo: pára e diz porquê.
         parado, sugg = {"n": n, "lado": lado}, []
     juntas = combine(diag, sugg)

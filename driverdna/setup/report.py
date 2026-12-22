@@ -27,6 +27,7 @@ from ..pistas import curto
 from ..referencia import sinais_setup
 from ..ui import carro as desenho
 from .advisor import ULTIMOS
+from .conforto import SENTE
 from .diagnose import PHASES, THR, voltas_usadas
 from .objetivo import CARGA_L, TIPOS, carga
 from .setup_completo import para_que_serve
@@ -258,11 +259,40 @@ def _da_sugestao(s, res, porque) -> list[dict]:
     return out
 
 
+NAO_SE_SENTE = ("pressure", "tyre_type", "fuel", "gear_stack")  # não mudam o equilíbrio que o piloto disse que está bem
+
+
+def _porque(t, diag) -> str:
+    """O que levou à mudança: medido nas voltas, ou dito pelo piloto (aí os números só dizem onde se nota mais)."""
+    if t.key.startswith("piloto"):
+        return (f"Disseste que {'a traseira te dá trabalho' if t.kind == 'OS' else 'a frente não vira'}. "
+                f"Pelas tuas voltas, é {PH_TXT[t.phase]} {CL_TXT[t.cls]} que o carro mais tende para isso.")
+    return f"{_sintoma(t.kind, t.phase, t.cls)} ({diag.onde(t.corners)}), {_freq(t.consistency)}."
+
+
 def agora(res) -> dict:
-    """{'titulo', 'frase', 'itens', 'afinar'}: a única lista de mudanças da app; os outros ecrãs usam a mesma."""
+    """{'titulo', 'frase', 'itens', 'guardadas'}: a única lista de mudanças da app; os outros ecrãs usam a mesma.
+
+    Com o piloto confortável, o que os números pediam fica em 'guardadas': vê-se, mas a app não o pede."""
+    ag = _agora(res)
+    if res.get("sente") != "bem" or (res.get("completo") or {}).get("alvo"):  # um plano escolhido com o piloto segue
+        return ag
+    fica = [m for m in ag["itens"] if m["pids"] and all(_partes(p)[0] in NAO_SE_SENTE for p in m["pids"])]
+    guardadas = [m for m in ag["itens"] if m not in fica]
+    if fica:
+        return {"titulo": _titulo(fica), "itens": fica, "folha": True, "guardadas": guardadas,
+                "frase": "Estás confortável, por isso o equilíbrio do carro fica como está. Isto não mexe nele."}
+    return {"titulo": "Estás confortável, fica assim", "itens": [], "folha": False, "pronto": True, "guardadas": guardadas,
+            "frase": "A app não te pede para mexer num carro em que estás à vontade. Se deixares de estar, diz aqui."}
+
+
+def _agora(res) -> dict:
     fc, adv, last = res.get("completo") or {}, res.get("advice"), res.get("last")
     mud = fc.get("mudancas") or []
     al = fc.get("alvo") or {}
+    pedido = res.get("sente") in ("traseira", "frente") and not al
+    if pedido:  # primeiro o que lhe dá trabalho; o resto da folha que mexe no equilíbrio espera
+        mud = [m for m in mud if not any(_partes(p)[0] in EQUILIBRIO for p in m["pids"])]
     if al.get("aplicado"):
         # o plano já está no carro: agora são as voltas que decidem, sem número fixo
         feitas = f" Já tens {al['feitas']} volta{'s' if al['feitas'] != 1 else ''} com ele." if al.get("feitas") else ""
@@ -303,6 +333,10 @@ def agora(res) -> dict:
         return {"titulo": "Não mexas mais no setup", "itens": [], "folha": False,
                 "frase": f"Já fizeste {p['n']} testes seguidos para {alvo} e nenhum mudou o carro ou o tempo de forma que se consiga medir. "
                          f"Insistir no mesmo sentido só arrisca {risco}."}
+    if s is None and pedido:
+        return {"titulo": "Ainda não tenho uma mudança segura para isso", "itens": [], "folha": False,
+                "frase": f"Disseste: {SENTE[res['sente']].lower()}. Com os ajustes que conheço neste carro não encontrei uma mudança que ajude sem estragar outra coisa. "
+                         "Em Afinar tens o que se pode experimentar."}
     if s is None:
         duvidas, zonas = getattr(last.diag, "por_confirmar", None) or [], getattr(last.diag, "por_medir", None) or []
         if duvidas or zonas:
@@ -316,7 +350,7 @@ def agora(res) -> dict:
     porque = ""
     if s.targets:
         t = s.targets[0]
-        porque = f"{_sintoma(t.kind, t.phase, t.cls)} ({last.diag.onde(t.corners)}), {_freq(t.consistency)}."
+        porque = _porque(t, last.diag)
     itens = _da_sugestao(s, res, f"{porque} {_maiuscula(s.remedy.why)}.".strip())
     for x in adv["together"]:
         _, novo, zonas = x.junto
@@ -346,7 +380,7 @@ def _acrescenta(res, itens) -> tuple[list, str]:
     out = []
     for s in sugg:
         t = s.targets[0]
-        out += _da_sugestao(s, res, f"{_sintoma(t.kind, t.phase, t.cls)} ({last.diag.onde(t.corners)}), {_freq(t.consistency)}. {_maiuscula(s.remedy.why)}.")
+        out += _da_sugestao(s, res, f"{_porque(t, last.diag)} {_maiuscula(s.remedy.why)}.")
     return out, ""
 
 
@@ -384,7 +418,13 @@ def _mudanca(i, m, res, so: bool = False) -> str:
 
 
 def _resultado(ev) -> tuple[str, str]:
-    v = ev["verdict"]
+    v, (antes, depois) = ev["verdict"], ev.get("sente") or ("", "")
+    if depois == "bem" and v == "piorou":
+        return "", "Mais lento, mas confortável"
+    if depois == "bem" and antes in ("traseira", "frente"):
+        return "bom", "Mais rápido e confortável" if v == "melhorou" else "Mais confortável"
+    if depois in ("traseira", "frente") and v == "melhorou":
+        return "", "Mais rápido, mas dá trabalho"
     if v == "melhorou":
         return "bom", "Resultou"
     if ev.get("revert"):
@@ -409,6 +449,10 @@ def _ultimo(res) -> str:
         return ""
     ev = res["history"][-1]
     cls, txt = _resultado(ev)
+    if "confort" in txt or "trabalho" in txt:
+        d = ev.get("delta")
+        dif = f" ({_n(abs(d), 2)} s por volta)" if d is not None and ev["verdict"] in ("melhorou", "piorou") else ""
+        return f"<div class='ultimo {cls}'><p>Última mudança: {_e(txt[0].lower() + txt[1:] + dif)}. <button data-ir='testes'>Ver testes</button></p></div>"
     if not cls:
         return ""
     varias = len(_juntas(ev["changes"])) > 1
@@ -423,11 +467,25 @@ def _ultimo(res) -> str:
             f"<p>{_e(txt)} <button data-ir='testes'>Ver testes</button></p></div>")
 
 
+def _pergunta(res) -> str:
+    """Como se sente o piloto com o setup que conduziu: um toque, e nunca impede de ver o resto."""
+    if not res.get("pergunta"):
+        return ""
+    sente, e = res.get("sente"), res.get("esforco")
+    dados = "".join(f" data-{k}='{_e(v)}'" for k, v in (("carro", res["car"]), ("pista", res["track"]), ("tipo", res.get("tipo", "")), ("setup", res["pergunta"])))
+    bots = "".join(f"<button data-sente='{k}' aria-pressed='{'true' if k == sente else 'false'}'>{t}</button>" for k, t in SENTE.items())
+    med = ""
+    if e and e["antes"] is not None:  # só diz alguma coisa quando mudou de certeza de um setup para o outro
+        med = f"Com este setup corriges {'mais' if e['agora'] > e['antes'] else 'menos'} o volante nas curvas: cerca de {e['agora']:.0f} vezes por volta, com o anterior eram {e['antes']:.0f}."
+    return (f"<section class='sente' data-so-app hidden{dados}><h2>{'Como te sentes com o carro assim' if sente else 'Antes de mudares: como te sentes com o carro assim?'}</h2>"
+            f"<div>{bots}</div>{f'<p>{_e(med)}</p>' if med else ''}<p data-sente-msg role='status'></p></section>")
+
+
 def _pg_agora(res, ag) -> str:
     acesas = {i: [p for pid in m["pids"] for p in desenho.pecas_de(pid)] for i, m in enumerate(ag["itens"], 1)}
     so = len(ag["itens"]) == 1
     carro = desenho.desenha(res["car"], acesas, "O carro visto de cima, com as peças a mudar acesas", asa="wing" in res["params"])
-    h = [f"<div class='agora{' uma' if so else ''}'><div>{_ultimo(res)}"]
+    h = [f"<div class='agora{' uma' if so else ''}'><div>{_ultimo(res)}{_pergunta(res)}"]
     if not so:
         h.append(f"<h1>{_e(ag['titulo'])}</h1><p class='intro'>{_e(ag['frase'])}</p>")
     avisos = [a["txt"] for a in (res.get("arranque") or {}).get("avisos", [])]
@@ -444,9 +502,12 @@ def _pg_agora(res, ag) -> str:
         al = (res.get("completo") or {}).get("alvo") or {}
         if al.get("depois") and al.get("depois") != ag.get("depois"):
             h.append(f"<p class='nota calmo'>{_e(al['depois'])}</p>")
+    if ag.get("guardadas"):
+        lis = "".join(f"<li>{_e(m['nome'])}: {_e(_v(m['de']))} para {_e(_v(m['para']) or 'vê no jogo')}. {_e(m['porque'])}</li>" for m in ag["guardadas"])
+        h.append(f"<details class='saber'><summary>O que os números sugeriam</summary><ul>{lis}</ul></details>")
     fugas = getattr(getattr(res.get("last"), "diag", None), "fugas", None)
     if fugas:
-        h.append(f"<p class='nota calmo'>A traseira fugiu {len(fugas)} {'vez' if len(fugas) == 1 else 'vezes'} neste stint. Primeiro prende-se a traseira, a velocidade vem depois.</p>")
+        h.append(f"<p class='nota calmo'>A traseira fugiu {len(fugas)} {'vez' if len(fugas) == 1 else 'vezes'} neste stint.{'' if res.get('sente') == 'bem' else ' Primeiro prende-se a traseira, a velocidade vem depois.'}</p>")
     falta = list((res.get("completo") or {}).get("nao_sei") or [])
     aero = (res.get("aero_conjunto") or {}).get("falta")
     if aero:
@@ -995,6 +1056,8 @@ def estado(res, ag) -> str:
     n = len(ag["itens"])
     if n:
         return "1 mudança por fazer" if n == 1 else f"{n} mudanças por fazer"
+    if ag.get("pronto") and res.get("sente") == "bem":
+        return "Confortável, fica assim"
     if ag.get("pronto"):
         o = (res.get("completo") or {}).get("objetivo") or {}
         return "Pronto, falta confirmar" if o.get("tipo") in ("corrida", "endurance") and not o.get("evoluiu") else "Pronto"
@@ -1040,6 +1103,8 @@ def _faixa_topo(res, todas, demo) -> str:
 
 
 def _sessao(res, todas, demo) -> str:
+    if demo:
+        res = {**res, "pergunta": ""}  # não são voltas do piloto
     ag = agora(res)
     pags = {"agora": lambda: _pg_agora(res, ag), "folha": lambda: _pg_folha(res, ag), "afinar": lambda: _pg_afinar(res, ag), "carro": lambda: _pg_carro(res), "testes": lambda: _pg_testes(res)}
     return (f"<div class='sessao {_e(res.get('tipo') or 'sem-tipo')}' data-chave='{_e(_chave(res))}'{'' if res is todas[0] else ' hidden'}>{_faixa_topo(res, todas, demo)}<main>" +

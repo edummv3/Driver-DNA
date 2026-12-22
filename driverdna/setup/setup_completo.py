@@ -884,7 +884,9 @@ def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, re
         from .biblioteca import carrega
 
         exemplos = carrega(Path(table.path).parent.parent.parent, table.spec["id"], track)
-    base, med = melhor_stint([s for s in (stints or []) if (s.cond or {}).get("wet", False) == bool(cond.get("wet"))])
+    # um setup rápido que deu trabalho ao piloto não é o melhor para voltar, a não ser que seja o que está a usar
+    base, med = melhor_stint([s for s in (stints or []) if (s.cond or {}).get("wet", False) == bool(cond.get("wet"))
+                              and (s is stints[-1] or getattr(s, "sente", "") in ("", "bem"))])
     base_params = base.params if base else None
     last = next((s for s in reversed(stints or []) if getattr(s, "diag", None) is not None), None)
     estado: dict = {}

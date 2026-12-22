@@ -96,6 +96,13 @@ summary{cursor:pointer;font-weight:600;text-decoration:underline;text-underline-
 .uma .valor.medio{font-size:100px;gap:26px}.uma .valor.txt{font-size:46px;text-align:left;line-height:1.05;gap:18px}
 .uma .onde{font-size:21px}
 .avisos{margin-top:16px;padding:12px 18px;background:var(--endurance);color:var(--tinta);border-radius:6px;font-weight:600}
+/* como o piloto se sente com o carro */
+.sente{margin-bottom:28px;padding:18px 20px;background:var(--painel);border-radius:6px}
+.sente div{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.sente button{padding:11px 18px;border-radius:6px;background:var(--alto);font-weight:600}
+.sente button:hover{background:var(--linha)}
+.sente button[aria-pressed=true]{background:var(--c);color:var(--tinta)}
+.sente p{margin-top:12px;font-size:16px;color:var(--calmo)}.sente p:empty{display:none}
 .saber{margin:20px 0 0;color:var(--calmo);font-size:16px}
 .saber li,.saber p{margin-top:8px;max-width:68ch}.saber button{text-decoration:underline;text-underline-offset:4px}
 

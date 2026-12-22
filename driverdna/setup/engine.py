@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import conforto
 from .advisor import advise, evaluate
 from .arranque import plano
 from .diagnose import analyse_stint, anuladas, centros, despistes, fit_steer, junta_anuladas, junta_despistes
@@ -23,6 +24,7 @@ class Stint:
     laps: list
     diag: object = None
     evolucao: dict | None = None  # o que muda ao longo do stint (objetivo.evolucao)
+    sente: str = ""  # o que o piloto disse deste setup (conforto.SENTE)
 
     @property
     def cond(self) -> dict:
@@ -135,6 +137,9 @@ def run(laps, root: Path, pastas=None) -> list[dict]:
         da_garagem = e_da_garagem(root, car, track, tipo)  # senão o que está na garagem é de outro setup deste carro
         table = SetupTable(root, car)
         analisa(stints, table, root)
+        respostas = conforto.ler(root, car, track, tipo)
+        for s in stints:
+            s.sente = respostas.get(conforto.impressao(s.params), "")
         history = []
         for a, b in zip(stints, stints[1:]):
             ev = evaluate({"params": a.params, "laps": a.laps, "diag": a.diag},
@@ -142,6 +147,7 @@ def run(laps, root: Path, pastas=None) -> list[dict]:
             ev["from"], ev["to"] = a.start, b.start
             _conditions_check(ev, a.cond, b.cond)
             _carga_check(ev, diferenca(a, b))
+            conforto.no_teste(ev, a.sente, b.sente)
             history.append(ev)
         last = next((s for s in reversed(stints) if s.diag is not None), None)
         fugas = despistes(stints[-1].laps)
@@ -149,6 +155,7 @@ def run(laps, root: Path, pastas=None) -> list[dict]:
         latest_setup = last.params if last and len(fugas) < 2 else stints[-1].params
         if da_garagem:
             latest_setup = _latest_setup(root, table, latest_setup)
+        atual = _latest_setup(root, table, stints[-1].params, sempre=True) if da_garagem else stints[-1].params
         arranque = plano(car, track, last.cond if last else {}, latest_setup, table)
         if last:
             junta_despistes(last.diag, fugas, len(stints[-1].laps))
@@ -173,7 +180,11 @@ def run(laps, root: Path, pastas=None) -> list[dict]:
                 import traceback
 
                 traceback.print_exc()
-        adv = advise(last.diag, latest_setup, table, history, arranque["mudancas"], amort) if last else None
+        # só se pergunta, e só conta, com o setup que está no carro e já tem voltas
+        conduzido = last is stints[-1] and conforto.impressao(atual) == conforto.impressao(last.params)
+        sente = last.sente if conduzido else ""
+        adv = advise(conforto.dirige(last.diag, sente), latest_setup, table, history, arranque["mudancas"], amort,
+                     pedido=sente in ("traseira", "frente")) if last else None
         if last:
             adv["checks"] = conditions_advice(last.cond, latest_setup, table) + adv["checks"]
         straight = {"available": False}
@@ -183,7 +194,6 @@ def run(laps, root: Path, pastas=None) -> list[dict]:
             valid = [l for l in last.laps if l.meta.get("valid", True)]
             straight = compare(valid, last.laps[0].meta.get("track_length", 0), car)
             adv["checks"] = straight_advice(straight, latest_setup, table, last.diag) + adv["checks"]
-        atual = _latest_setup(root, table, stints[-1].params, sempre=True) if da_garagem else stints[-1].params
         als, aero = None, None
         try:
             als, aero = aero_medida(table, car, track, stints, pastas)(atual)
@@ -202,10 +212,19 @@ def run(laps, root: Path, pastas=None) -> list[dict]:
             import traceback
 
             traceback.print_exc()
+        esforco = None
+        if conduzido:
+            try:
+                esforco = conforto.trabalho(stints)
+            except Exception:  # é só um apoio à resposta do piloto
+                import traceback
+
+                traceback.print_exc()
         results.append({"car": car, "track": track, "tipo": tipo, "no_carro": atual, "spec": table.spec, "table": table, "stints": stints,
                         "last": last, "advice": adv, "history": history, "params": latest_setup,
                         "straight": straight, "arranque": arranque, "completo": completo,
-                        "alturas": als, "aero_conjunto": aero, "aderencia": aderencia})
+                        "alturas": als, "aero_conjunto": aero, "aderencia": aderencia,
+                        "sente": sente, "pergunta": conforto.impressao(last.params) if conduzido else "", "esforco": esforco})
     return results
 
 
