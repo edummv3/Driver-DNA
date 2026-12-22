@@ -48,6 +48,19 @@
     if (f) envia(e.target, 'referencia', {nome: f.name, csv: await f.text()});
     e.target.matches('[data-ref]') && (e.target.value = '');
   });
+  // Como o piloto se sente com este setup: a app guarda e refaz o relatório sozinha.
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-sente]');
+    if (!b) return;
+    const s = b.closest('.sente'), msg = s.querySelector('[data-sente-msg]'), {carro, pista, tipo, setup} = s.dataset;
+    if (b.getAttribute('aria-pressed') === 'true') return;
+    msg.textContent = 'A guardar...';
+    try {
+      const r = await (await fetch('../conforto', {method: 'POST', body: JSON.stringify({carro, pista, tipo, setup, sente: b.dataset.sente})})).json();
+      if (!r.erro) todos('[data-sente]', s).forEach(x => x.setAttribute('aria-pressed', x === b));
+      msg.textContent = r.erro || 'Guardado. A app está a rever o que pede.';
+    } catch { msg.textContent = 'Não consegui guardar. Tenta outra vez.'; }
+  });
   document.addEventListener('click', e => { const b = e.target.closest('[data-tira-ref]'); if (b) envia(b, 'referencia/tirar', {}); });
   // Garage 61: o piloto cola o token aqui uma vez; vai só para a app neste PC, que o guarda cifrado.
   const el = (tag, props = {}, ...filhos) => { const e = Object.assign(document.createElement(tag), props); e.append(...filhos); return e; };

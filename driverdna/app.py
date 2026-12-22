@@ -26,7 +26,7 @@ from . import referencia
 from .garage61 import Erro61, Garage61
 from .live import Ligacao, resumo
 from .pistas import curto
-from .setup import objetivo
+from .setup import conforto, objetivo
 from .setup.report import documento, estilo
 
 AQUI = Path(__file__).resolve().parent
@@ -64,7 +64,7 @@ class App:
 
     def _dados_de(self) -> float:
         """Hora dos dados mais recentes: voltas, setup lido na garagem, ou uma versão nova da app."""
-        ficheiros = [*(self.dados / "setup").glob("*/ultimo_setup.json"), objetivo.ficheiro(self.dados), AQUI / "setup" / "report.py", AQUI / "ui" / "estilo.css"]
+        ficheiros = [*(self.dados / "setup").glob("*/ultimo_setup.json"), objetivo.ficheiro(self.dados), conforto.ficheiro(self.dados), AQUI / "setup" / "report.py", AQUI / "ui" / "estilo.css"]
         return max([self._ultima, referencia.marca(self.dados), *(f.stat().st_mtime for f in ficheiros if f.exists())])
 
     def _atualiza_sozinho(self):
@@ -161,6 +161,8 @@ class App:
             elif rota == "abrir":
                 objetivo.abrir(self.dados, p["carro"], p["pista"], p["tipo"])
                 self._outro_setup()
+            elif rota == "conforto":
+                conforto.guardar(self.dados, p["carro"], p["pista"], p["tipo"], p["setup"], p["sente"])
             elif rota == "referencia/tirar":
                 referencia.tirar(self.dados, p["carro"], p["pista"])
             else:
@@ -242,7 +244,7 @@ def servidor(app: App) -> tuple[ThreadingHTTPServer, str]:
             rota = self._rota()
             if rota is None:
                 return
-            if rota in ("objetivo", "abrir", "referencia", "referencia/tirar", "garage61/ligar", "garage61/testar", "garage61/desligar"):
+            if rota in ("objetivo", "abrir", "conforto", "referencia", "referencia/tirar", "garage61/ligar", "garage61/testar", "garage61/desligar"):
                 n = int(self.headers.get("Content-Length") or 0)
                 if n > referencia.MAX_BYTES:
                     self.close_connection = True

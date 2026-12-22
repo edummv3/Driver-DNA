@@ -29,7 +29,7 @@ import statistics
 from dataclasses import replace
 from pathlib import Path
 
-from . import amortecedores, objetivo
+from . import amortecedores, conforto, objetivo
 from .params import Param, parse_value
 
 # Perfil de cada pista já andada: "desvio_equilibrio_pct" decide a asa de partida; "corretores" os amortecedores.
@@ -355,21 +355,89 @@ def _traseira_solta(last) -> str:
 TESTE_MAX = 2  # até 2 parâmetros mudados desde as últimas voltas: é um teste teu; mais do que isso, é outro setup
 
 
-def _em_teste(params, stints, pids) -> set:
-    """O que mudaste na garagem depois das últimas voltas e ainda não conduziste.
+NAO_E_TESTE = ("ride_height", "fuel", "corner_weight", "cross_weight")  # mudam sozinhos com outros cliques ou com o combustível
+VOLTA_ATRAS = ("piorou", "igual no tempo, pior no comportamento")  # só isto manda desfazer uma mudança
 
-    Depois de aplicares uma mudança, a folha não te pode mandar voltar ao melhor stint antes de haver voltas
-    com ela: fica, e a app espera pelas voltas (Watkins Glen, 21/12/2026: mudava a barra e a app pedia 3 outra vez)."""
+
+def _raw(ps, pid):
+    p = (ps or {}).get(pid)
+    return p.value.raw if p is not None and p.value is not None else None
+
+
+def _grupo(pid: str) -> str:
+    """Esquerda e direita do mesmo eixo contam como um só ajuste (cambagem da frente = 1 mudança)."""
+    for a, b in (("_lf", "_f"), ("_rf", "_f"), ("_lr", "_r"), ("_rr", "_r")):
+        if pid.endswith(a):
+            return pid[: -len(a)] + b
+    return pid
+
+
+def _diferentes(a, b, pids) -> dict:
+    """pid -> valor em a, para os pids ajustáveis que mudaram entre a e b."""
+    out = {}
+    for pid in pids:
+        pa = (b or {}).get(pid)
+        if pa is None or not getattr(pa, "adjustable", False):
+            continue  # temperaturas, pressões a quente, desgaste, alturas medidas: não são cliques
+        va, vb = _raw(a, pid), _raw(b, pid)
+        if va is not None and vb is not None and va.replace(" ", "") != vb.replace(" ", "") and not pid.startswith(NAO_E_TESTE):
+            out[pid] = va
+    return out
+
+
+def _em_teste(params, stints, pids=None) -> dict:
+    """O que está a ser testado e ainda não tem resposta das voltas: pid -> valor de antes.
+
+    Dois casos, em qualquer peça e em qualquer carro:
+    1. mudaste na garagem depois das últimas voltas e ainda não há voltas com isso;
+    2. as últimas voltas já foram com a mudança, mas a comparação com as de antes ainda não decide
+       (o mesmo critério da app para qualquer mudança: advisor.evaluate, sem número fixo de voltas).
+    Enquanto for assim, a folha não manda voltar ao melhor stint (Watkins Glen, 21/12/2026: pedia a barra em 3 outra vez;
+    22/12/2026: com 3 voltas em 5 e o veredicto inconclusivo, pedia 4 enquanto o motor pedia mais rígida).
+    Só "piorou" ou "pior no comportamento" desfazem. Mais de TESTE_MAX ajustes juntos é outro setup, não um teste."""
     if not stints:
-        return set()
+        return {}
+    pids = list(pids) if pids is not None else list(params)
     ultimo = stints[-1].params
-    conduzido = {(pid, s.params[pid].value.raw) for s in stints for pid in pids
-                 if s.params.get(pid) is not None and s.params[pid].value is not None and _medias(s)["n"] >= 3}
-    dif = {pid for pid in pids if params.get(pid) is not None and params[pid].value is not None and ultimo.get(pid) is not None
-           and ultimo[pid].value is not None and params[pid].value.raw != ultimo[pid].value.raw}
-    if not dif or len(dif) > TESTE_MAX:
-        return set()
-    return {pid for pid in dif if (pid, params[pid].value.raw) not in conduzido}
+    novo = _diferentes(ultimo, params, pids)  # caso 1
+    if novo:
+        conduzido = {(pid, _raw(s.params, pid)) for s in stints for pid in novo if _medias(s)["n"] >= 3}
+        if len({_grupo(p) for p in novo}) > TESTE_MAX:
+            return {}
+        return {pid: v for pid, v in novo.items() if (pid, _raw(params, pid)) not in conduzido}
+    if len(stints) < 2:
+        return {}
+    antes = stints[-2]
+    feito = _diferentes(antes.params, ultimo, pids)  # caso 2
+    if not feito or len({_grupo(p) for p in feito}) > TESTE_MAX:
+        return {}
+    from .advisor import evaluate
+
+    ev = evaluate({"params": antes.params, "laps": antes.laps, "diag": getattr(antes, "diag", None)},
+                  {"params": ultimo.params if hasattr(ultimo, "params") else ultimo, "laps": stints[-1].laps,
+                   "diag": getattr(stints[-1], "diag", None)})
+    if ev["verdict"] in VOLTA_ATRAS or ev["verdict"] == "melhorou":
+        return {}  # já há resposta: manda o melhor stint (que é este, se melhorou)
+    return feito
+
+
+def _segura_testes(folha, params, stints) -> None:
+    """Em todas as peças da folha: o que está em teste fica como está na garagem."""
+    teste = _em_teste(params, stints)
+    if not teste:
+        return
+    for it in folha:
+        ps = [pid for pid in it.get("pids", []) if pid in teste]
+        if not ps or it.get("por_testar"):
+            continue
+        if it["muda"]:
+            it["proposto"] = it["atual"]
+            it["muda"] = False
+        antes = teste[ps[0]]
+        it["porque"] = (f"Mudaste de {antes} para {it['atual']} e as voltas ainda não mostram se resultou. Fica assim: conduz à vontade "
+                        "e a app diz-te assim que houver resposta. Só manda voltar atrás se as voltas o mostrarem.")
+        it["confianca"], it["fonte"], it["origem"] = "alta", "As tuas voltas", "visto"
+        it["por_testar"] = {"de": antes, "para": it["atual"]}
 
 
 def _mecanica(params, table, base, med, estado, out, last=None, stints=None):
@@ -389,10 +457,10 @@ def _mecanica(params, table, base, med, estado, out, last=None, stints=None):
             continue
         pids = [pid, pid.replace("_lf", "_rf").replace("_lr", "_rr")] if pid.startswith("spring") else [pid]
         if pid in teste:
-            antes = stints[-1].params[pid].value.raw
+            antes = teste[pid]
             it = _item(tema, nome, p, p.value.raw,
-                       f"Mudaste de {antes} para {p.value.raw} depois das últimas voltas. Fica assim: conduz à vontade e a app diz-te "
-                       "assim que as voltas mostrarem se resultou. Só manda voltar atrás se as voltas o mostrarem.", "alta", "As tuas voltas", "visto", pids)
+                       f"Mudaste de {antes} para {p.value.raw} e as voltas ainda não mostram se resultou. Fica assim: conduz à vontade e a app diz-te "
+                       "assim que houver resposta. Só manda voltar atrás se as voltas o mostrarem.", "alta", "As tuas voltas", "visto", pids)
             it["por_testar"] = {"de": antes, "para": p.value.raw}
             out.append(it)
             continue
@@ -884,7 +952,10 @@ def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, re
         from .biblioteca import carrega
 
         exemplos = carrega(Path(table.path).parent.parent.parent, table.spec["id"], track)
-    base, med = melhor_stint([s for s in (stints or []) if (s.cond or {}).get("wet", False) == bool(cond.get("wet"))])
+    # um setup rápido que deu trabalho ao piloto não é o melhor para voltar, a não ser que ainda seja o que está no carro
+    no_carro = conforto.impressao(params)
+    base, med = melhor_stint([s for s in (stints or []) if (s.cond or {}).get("wet", False) == bool(cond.get("wet"))
+                              and (getattr(s, "sente", "") in ("", "bem") or (s is stints[-1] and conforto.impressao(s.params) == no_carro))])
     base_params = base.params if base else None
     last = next((s for s in reversed(stints or []) if getattr(s, "diag", None) is not None), None)
     estado: dict = {}
@@ -926,6 +997,7 @@ def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, re
         amort = None
     _fica(params, folha, alturas=not medida, amort=amort)
     _combustivel(params, stints, folha, bool(cond.get("wet")))
+    _segura_testes(folha, params, stints)
     raiz = Path(table.path).parent.parent.parent if getattr(table, "path", None) is not None else None
     if tipo is None:
         tipo = objetivo.ativo(raiz, car, track) if raiz is not None else ""
