@@ -1,0 +1,137 @@
+{
+  "id": "audi_r8_lms_evo2_gt3",
+  "name": "Audi R8 LMS EVO II GT3",
+  "match": [
+    "audi r8 lms evo ii gt3",
+    "r8 lms evo ii"
+  ],
+  "class": "GT3",
+  "wheelbase_m": 2.7,
+  "redline_rpm": 8500,
+  "manual": {
+    "title": "iRacing - Audi R8 LMS EVO II GT3 User Manual",
+    "url": "https://s100.iracing.com/wp-content/uploads/2024/07/Audi-R8-LMS-EVO-II-GT3_Manual.pdf"
+  },
+  "fonte": "Gerado a 21/12/2026 a partir do manual oficial. Os sentidos e limites vêm do manual; o que diz 'por confirmar' a app trata como desconhecido.",
+  "notes": [
+    "Faltam para a sugestão de asa e alturas: targets.aero_model.ref (calculadora aerodinâmica do jogo) e a altura mínima de cada eixo (garagem)."
+  ],
+  "params": {
+    "arb_f": {
+      "stiffer": "up",
+      "src": "Manual: lâminas de 1-1 (mais macia) a 3-3 (mais rígida), 6 opções; valores exatos por confirmar na garagem"
+    },
+    "arb_r": {
+      "stiffer": "up",
+      "src": "Manual: lâminas de 1-1 (mais macia) a 3-3 (mais rígida)"
+    },
+    "lsc_f": {
+      "min": 2,
+      "max": 38,
+      "step": 1,
+      "more_damping": "down",
+      "src": "Manual: parafuso de purga, 2 cliques = máximo amortecimento, 38 = mínimo"
+    },
+    "lsc_r": {
+      "min": 2,
+      "max": 38,
+      "step": 1,
+      "more_damping": "down",
+      "src": "Manual: parafuso de purga, 2 cliques = máximo amortecimento, 38 = mínimo"
+    },
+    "lsr_f": {
+      "min": 2,
+      "max": 38,
+      "step": 1,
+      "more_damping": "down",
+      "src": "Manual: parafuso de purga, 2 cliques = máximo amortecimento, 38 = mínimo"
+    },
+    "lsr_r": {
+      "min": 2,
+      "max": 38,
+      "step": 1,
+      "more_damping": "down",
+      "src": "Manual: parafuso de purga, 2 cliques = máximo amortecimento, 38 = mínimo"
+    },
+    "hsc_f": {
+      "min": 0,
+      "max": 40,
+      "step": 1,
+      "more_damping": "down",
+      "src": "Manual: 0 = máximo amortecimento, 40 = mínimo"
+    },
+    "hsc_r": {
+      "min": 0,
+      "max": 40,
+      "step": 1,
+      "more_damping": "down",
+      "src": "Manual: 0 = máximo amortecimento, 40 = mínimo"
+    },
+    "hsr_f": {
+      "min": 0,
+      "max": 40,
+      "step": 1,
+      "more_damping": "down",
+      "src": "Manual: 0 = máximo amortecimento, 40 = mínimo"
+    },
+    "hsr_r": {
+      "min": 0,
+      "max": 40,
+      "step": 1,
+      "more_damping": "down",
+      "src": "Manual: 0 = máximo amortecimento, 40 = mínimo"
+    },
+    "abs": {
+      "dry": [
+        1,
+        6
+      ],
+      "wet": [
+        7,
+        11
+      ],
+      "src": "Manual: 1-6 seco, 7-11 chuva",
+      "step": 1
+    },
+    "tc": {
+      "dry": [
+        1,
+        6
+      ],
+      "wet": [
+        7,
+        11
+      ],
+      "src": "Manual: 1-6 seco, 7-11 chuva",
+      "step": 1
+    },
+    "gear_stack": {
+      "src": "Manual: 6.ª FIA (mais curta, maioria das pistas) ou IMSA Daytona"
+    }
+  },
+  "targets": {
+    "cross_weight_pct": {
+      "value": 50.0,
+      "src": "Manual: 50,0% é em geral o ideal em circuitos"
+    },
+    "max_downforce": {
+      "wing": 7,
+      "front_rh_mm": 40.0,
+      "rear_rh_mm": 62.0,
+      "tol_mm": 2.5,
+      "src": "Manual (Setup Tips): configuração de máximo apoio, alturas dinâmicas. Manual oficial do iRacing; confirmar na garagem do jogo (no Corvette o texto do jogo era mais recente que o manual)."
+    },
+    "min_drag": {
+      "wing": 2,
+      "front_rh_mm": 17.5,
+      "rear_rh_mm": 17.5,
+      "tol_mm": 2.5,
+      "src": "Manual (Setup Tips): configuração de arrasto mínimo. Manual oficial do iRacing; confirmar na garagem do jogo (no Corvette o texto do jogo era mais recente que o manual)."
+    },
+    "wing_equivalence": {
+      "front_rh_mm_per_wing": -2.4,
+      "rear_rh_mm_per_wing": 7.2,
+      "src": "Manual: asa +1 equilibra-se com a frente -2.4 mm OU a traseira +7.2 mm. Manual oficial do iRacing; confirmar na garagem do jogo (no Corvette o texto do jogo era mais recente que o manual)."
+    }
+  }
+}

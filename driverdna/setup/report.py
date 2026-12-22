@@ -1,527 +1,175 @@
-"""Relatório HTML do setup: um ficheiro, sem internet, separado por temas."""
+"""Relatório de setup: um ficheiro HTML, sem internet, com um ecrã por tema.
+
+    Mudar     o que mudar já na garagem (e onde está no carro)
+    Folha     o setup inteiro, pela ordem e com os nomes da garagem do jogo
+    Afinar    o que o piloto sente em pista e o que mudar por causa disso
+    O carro   equilíbrio, pneus, alturas e retas
+    Testes    o que cada mudança fez ao tempo
+
+Só entra aqui o que serve para fazer o setup. As contas estão no engine, no advisor e no
+setup_completo; este módulo só as mostra. Tudo tem de funcionar com qualquer carro e pista,
+também quando ainda há poucos dados.
+"""
 
 from __future__ import annotations
 
+import base64
 import html
+import json
 import math
-from datetime import datetime
+import re
+import statistics
 from pathlib import Path
 
-from ..report import CSS as BASE_CSS
-from .calibrate import summary
-from .diagnose import CLASSES, CLASS_PT, PHASES, THR
-from .params import CORNER_PT, garage_location
+import numpy as np
+
+from ..pistas import curto
+from ..referencia import sinais_setup
+from ..ui import carro as desenho
+from .advisor import ULTIMOS
+from .diagnose import PHASES, THR, voltas_usadas
+from .objetivo import CARGA_L, TIPOS, carga
+from .setup_completo import para_que_serve
 from .straights import _corner_before
+from .table import ARRASTADOS, canon
 
-US_C, OS_C, NEUTRAL = "#338ced", "#e76624", "#5f6672"
-GOOD, WARN, BAD = "#0aac23", "#fbb315", "#e5484d"
+UI = Path(__file__).resolve().parent.parent / "ui"
+ECRAS = [("agora", "O que mudar"), ("folha", "Folha de setup"), ("afinar", "Afinar"), ("carro", "O carro"), ("testes", "Testes")]
+SETA = "<svg class='seta' viewBox='0 0 22 14' aria-label='passa a'><path d='M1 7H20M14 1l6 6-6 6'/></svg>"
+PH_TXT = {"entrada": "a entrar", "meio": "no meio", "saida": "a sair"}
+CL_TXT = {"lenta": "das curvas lentas", "media": "das curvas médias", "rapida": "das curvas rápidas"}
+
+# Nomes como aparecem na garagem do iRacing em português.
+JOGO = {"tyre_type": "Tipo de pneus", "pressure": "Pressão de início", "arb": "Lâminas da barra estabilizadora", "toe_front": "Convergência total",
+        "toe": "Convergência", "pedal_ratio": "Rácio do pedal do travão", "pads": "Pastilhas de travões", "bias": "Distribuição da pressão de travagem",
+        "abs": "Definição do ABS", "tc": "Definição do TC", "ride_height": "Altura em relação ao solo", "bump_gap": "Folga do batente de suspensão",
+        "spring": "Taxa da mola", "camber": "Camber", "fuel": "Nível do combustível", "wing": "Ângulo da asa traseira", "gear_stack": "Relação de caixa",
+        "diff_faces": "Superfícies de fricção", "diff_preload": "Pré-carga do diferencial", "lsc": "Compressão a baixa velocidade",
+        "hsc": "Compressão a alta velocidade", "lsr": "Extensão a baixa velocidade", "hsr": "Extensão a alta velocidade"}
+# Nomes curtos, para títulos.
+CURTO = {"tyre_type": "Tipo de pneus", "pressure": "Pressão a frio", "arb": "Barra estabilizadora", "toe_front": "Convergência", "toe": "Convergência",
+         "pedal_ratio": "Rácio do pedal", "pads": "Pastilhas", "bias": "Distribuição de travagem", "abs": "ABS", "tc": "Controlo de tração",
+         "ride_height": "Altura ao solo", "bump_gap": "Folga do batente", "spring": "Molas", "camber": "Camber", "fuel": "Combustível", "wing": "Asa traseira",
+         "gear_stack": "Relação de caixa", "diff_faces": "Superfícies de fricção", "diff_preload": "Pré-carga do diferencial",
+         "lsc": "Compressão lenta", "hsc": "Compressão rápida", "lsr": "Extensão lenta", "hsr": "Extensão rápida", "front_flap": "Asa dianteira"}
+# Ajustes que só alguns carros têm, com o nome que o iRacing lhes dá por dentro.
+OUTROS = {"Toe In": "Convergência", "Caster": "Cáster", "Brake Master Cyl": "Cilindro mestre do travão", "Throttle Shape": "Mapa do acelerador",
+          "Final Drive": "Relação final", "Steering Ratio": "Rácio da direção", "Steering Pinion": "Pinhão da direção"}
+SEPARADOR = {"TiresAero": "Pneus/Aerodinâmica", "Chassis": "Chassis", "Dampers": "Amortecedores"}
+# Secções da folha, pela ordem do jogo: (separador, título, eixo, parâmetros)
+SECCOES = [
+    ("Pneus/Aerodinâmica", "Pneus", "", ["tyre_type", "pressure:f", "pressure:r"]),
+    ("Chassis", "Dianteira", "f", ["arb_f", "toe_front_f", "pedal_ratio", "pads"]),
+    ("Chassis", "Ajustes no carro", "", ["bias", "abs", "tc"]),
+    ("Chassis", "Rodas dianteiras", "f", ["ride_height:f", "bump_gap:f", "spring:f", "camber:f", "toe:f"]),
+    ("Chassis", "Rodas traseiras", "r", ["ride_height:r", "bump_gap:r", "spring:r", "camber:r", "toe:r"]),
+    ("Chassis", "Traseira", "r", ["fuel", "arb_r", "wing"]),
+    ("Chassis", "Mudanças e diferencial", "r", ["gear_stack", "diff_faces", "diff_preload"]),
+    ("Amortecedores", "Amortecedores dianteiros", "f", ["lsc:f", "hsc:f", "lsr:f", "hsr:f"]),
+    ("Amortecedores", "Amortecedores traseiros", "r", ["lsc:r", "hsc:r", "lsr:r", "hsr:r"]),
+]
 
 
+# -- texto -------------------------------------------------------------------
 def _e(x) -> str:
-    return html.escape(str(x))
+    return html.escape(str(x), quote=True)
+
+
+def _ok(x) -> bool:
+    return x is not None and math.isfinite(x)
 
 
 def _n(x, dec=1, unit="") -> str:
-    if x is None or (isinstance(x, float) and not math.isfinite(x)):
-        return "–"
-    return f"{x:.{dec}f}".replace(".", ",") + unit
+    return (f"{x:.{dec}f}".replace(".", ",").replace("-", "−") + unit) if _ok(x) else "–"
 
 
 def _lap(t) -> str:
-    if t is None or not math.isfinite(t):
+    if not _ok(t):
         return "–"
     m, s = divmod(t, 60)
     return f"{int(m)}:{s:06.3f}".replace(".", ",")
 
 
-def _mix(c1, c2, f):
-    a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
-    b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
-    return "#" + "".join(f"{round(x + (y - x) * f):02x}" for x, y in zip(a, b))
+def _v(raw) -> str:
+    """O valor como se lê na garagem, sem repetições: '3 (ABS)' -> '3', '5 cliques' -> '5', '6.5 degrees' -> '6.5°'."""
+    t = re.sub(r"^([+-]?\d+(?:\.\d+)?)\s*\(.*\)$", r"\1", str(raw).strip())
+    t = re.sub(r"\s*(clicks?|cliques?)$", "", t)
+    return re.sub(r"\s*(degrees|deg)$", "°", t)
 
 
-def _bal_colour(v, osr=None):
-    if osr is not None and math.isfinite(osr) and osr >= THR["os_event_rate"]:
-        return _mix("#2b2f36", OS_C, 0.6)
-    if v is None or not math.isfinite(v):
-        return "#262626"
-    if abs(v) <= THR["resid"]:
-        return "#2b2f36"
-    f = min(1.0, (abs(v) - THR["resid"]) / 0.9)
-    return _mix("#2b2f36", US_C if v > 0 else OS_C, 0.25 + 0.75 * f)
+def _maiuscula(t: str) -> str:
+    return t[:1].upper() + t[1:]
 
 
-def _bal_txt(v):
-    if v is None or not math.isfinite(v):
-        return "sem dados"
-    if abs(v) <= THR["resid"]:
-        return "equilibrado"
-    return ("subviragem " if v > 0 else "sobreviragem ") + _n(abs(v), 1, "°")
+def _lista(xs) -> str:
+    xs = list(dict.fromkeys(xs))
+    return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " e " + xs[-1] if xs else ""
 
 
-CSS = BASE_CSS + """
-.ptabs{display:flex;gap:6px;flex-wrap:wrap;margin:22px 0 4px;border-bottom:1px solid var(--line);padding-bottom:10px}
-.ptabs button{background:none;border:0;color:var(--quiet);font:inherit;font-size:14px;padding:7px 12px;border-radius:8px;cursor:pointer}
-.ptabs button.on{background:var(--card2);color:var(--ink);font-weight:600}
-.pane[hidden]{display:none}
-.main-card{background:linear-gradient(135deg,#17283b,#1d1d1d 70%);border:1px solid #2b4766;border-radius:16px;padding:22px 24px;margin-top:12px}
-.main-card h3{margin:2px 0 6px;font-size:24px}.eyebrow{font-size:11.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#7fb6f2}
-.steps{display:grid;gap:8px;margin:14px 0}.stepbox{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;background:rgba(0,0,0,.3);border-radius:10px;padding:12px 14px}
-.where{font-size:12.5px;color:var(--quiet)}.val{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
-.val .arrow{color:var(--quiet);margin:0 8px}.clicks{display:inline-block;background:var(--ink);color:#111;border-radius:999px;padding:2px 10px;font-size:12.5px;font-weight:700;margin-left:8px}
-.why{margin:10px 0 0;padding-left:18px}.why li{margin:5px 0}.src{font-size:12px;color:var(--quiet);margin-top:10px}
-.alt{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
-.altc .stepbox{grid-template-columns:1fr}.altc .val{font-size:17px;white-space:normal}
-.altc{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px}.altc h4{margin:0 0 4px;font-size:16px}
-.bgrid{display:grid;grid-template-columns:150px repeat(3,1fr);gap:6px;font-size:13.5px}
-.bcell{border-radius:10px;padding:12px;min-height:66px}.bcell b{display:block;font-size:15px}.bhead{color:var(--quiet);font-size:12.5px;padding:6px 4px;align-self:end}
-.badge{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700}
-.tyre4{display:grid;grid-template-columns:1fr 1fr;gap:14px;max-width:560px}
-.tyreb{background:var(--card2);border-radius:12px;padding:12px}.tcells{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin:8px 0}
-.tcell{border-radius:6px;padding:8px 4px;text-align:center;font-weight:700;font-variant-numeric:tabular-nums;color:#111}
-.tcell small{display:block;font-weight:500;font-size:10.5px;opacity:.75}
-.hist{border-left:3px solid var(--line);padding:6px 0 6px 14px;margin:12px 0}
-.ok{color:""" + GOOD + """}.warn{color:""" + WARN + """}.bad{color:""" + BAD + """}
-"""
-
-JS = """
-document.querySelectorAll('.ptabs').forEach(bar=>{const root=bar.parentElement;
- bar.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{
-  bar.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));
-  root.querySelectorAll(':scope > .pane').forEach(p=>p.hidden=p.dataset.p!==b.dataset.p);}));});
-"""
+def _partes(pid: str) -> tuple[str, str]:
+    base, _, loc = pid.rpartition("_")
+    return (base, loc) if base and loc in ("lf", "rf", "lr", "rr", "f", "r") else (pid, "")
 
 
-def _change_rows(changes):
-    out = []
-    for p, tgt, n, note in changes:
-        loc = garage_location(p.path) or p.name
-        if n is None:
-            right = f"<span class='val'>{_e(p.value.raw)}</span>"
-            extra = f"<div class='where warn'>{_e(note)}</div>"
-        else:
-            side = "direita (+)" if n > 0 else "esquerda (−)"
-            k = abs(n)
-            ctext = f"{k} clique{'s' if k > 1 else ''} na seta da {side}"
-            after = _e(tgt.raw) if tgt is not None else "<span class='muted' style='font-size:14px'>o jogo mostra o valor</span>"
-            right = f"<span class='val'>{_e(p.value.raw)}<span class='arrow'>→</span>{after}</span>"
-            src = {"manual": "passo do manual oficial", "aprendido": "passo visto na tua garagem",
-                   "por confirmar": "passo ainda não registado: confirma o valor no jogo",
-                   "provável": "passo provável (visto nas tuas sessões): confirma o valor no jogo"}.get(note, note)
-            extra = f"<div class='where'>{_e(ctext)} · {_e(src)}</div>"
-        out.append(f"<div class='stepbox'><div><b>{_e(p.name)}</b><div class='where'>{_e(loc)}</div>{extra}</div>{right}</div>")
-    return "".join(out)
+def _eixo(pids) -> str:
+    """'f', 'r' ou '' (carro todo)."""
+    es = {("f" if loc in ("f", "lf", "rf") else "r" if loc else {"wing": "r", "gear_stack": "r", "diff_faces": "r", "diff_preload": "r"}.get(base, ""))
+          for base, loc in map(_partes, pids)}
+    return es.pop() if len(es) == 1 else ""
 
 
-def _main_card(s, diag, juntas=()):
-    if s is None:
-        return ("<div class='card'><b>Sem mudança de setup a sugerir.</b> O carro está equilibrado nas zonas medidas, "
-                "ou os sintomas explicam-se pela condução (vê as dicas abaixo).</div>")
-    r = s.remedy
-    why = []
-    for t in s.targets:
-        cs = ", ".join(map(str, t.corners[:8]))
-        why.append(f"<li><b>{_e(t.label)}</b> (curvas {cs}): {_n(t.severity, 1)}° de ângulo, em {round(t.consistency * 100)}% das passagens.</li>")
-    why.append(f"<li>Porquê esta: {_e(r.why)}.</li>")
-    if s.side:
-        zs = "; ".join(f"{p} das {CLASS_PT[c]}".replace("entrada", "entrada").replace("meio", "meio").replace("saida", "saída") for p, c in s.side)
-        why.append(f"<li class='warn'>Pode piorar um pouco: {_e(zs)}. Está pesado na escolha e a app vai medir.</li>")
-    return (f"<div class='main-card'><div class='eyebrow'>{'Próximas mudanças · juntas' if juntas else 'Próxima mudança'}</div><h3>{_e(' + '.join(x.title for x in (s, *juntas)))}</h3>"
-            f"<div class='steps'>{''.join(_change_rows(x.changes) for x in (s, *juntas))}</div><ul class='why'>{''.join(why)}</ul>"
-            f"<div class='src'>Fonte: {_e(r.src)}</div>"
-            "<div class='src'>Depois: faz pelo menos 8 voltas limpas com a mudança e corre de novo o relatório. "
-            "A app compara com este stint (tempo e equilíbrio nesta zona) e diz se fica ou se voltas ao valor anterior.</div></div>")
+def _nome(pids, tabela=CURTO, params=None) -> str:
+    base, loc = _partes(pids[0])
+    nome = tabela.get(base) or (params[pids[0]].label if params and pids[0] in params else base)
+    e = _eixo(pids)
+    if base in ("wing", "gear_stack", "diff_faces", "diff_preload") or not loc or not e:
+        return nome
+    return f"{nome} {'à frente' if e == 'f' else 'atrás'}"
 
 
-def _alt_cards(alts):
-    if not alts:
-        return ""
-    h = ["<h2>Alternativas</h2><p class='lead'>Se a mudança principal não resultar ou já estiver no limite.</p><div class='alt'>"]
-    for s in alts:
-        h.append(f"<div class='altc'><h4>{_e(s.title)}</h4><div class='steps'>{_change_rows(s.changes)}</div>"
-                 f"<div class='muted small'>{_e(s.remedy.why)}.</div><div class='src'>{_e(s.remedy.src)}</div></div>")
-    h.append("</div>")
-    return "".join(h)
+def _onde(pids, params) -> str:
+    """'Chassis › Rodas traseiras › Camber': o separador, a secção e o nome que o jogo mostra."""
+    base, loc = _partes(pids[0])
+    p = params.get(pids[0])
+    topo = p.path.split(".")[1 if p.path.startswith("CarSetup") else 0] if p is not None and "." in (p.path or "") else ""
+    sec = next(((s, t) for s, t, e, xs in SECCOES for x in xs
+                if x == pids[0] or (":" in x and x.split(":")[0] == base and x.split(":")[1] == _eixo(pids[:1]))), None)
+    sep = SEPARADOR.get(topo) or topo or (sec[0] if sec else "")
+    seccao = "as 4 rodas" if base == "pressure" and not _eixo(pids) else (sec[1] if sec and base != "tyre_type" else "")
+    return " › ".join(x for x in (sep, seccao, JOGO.get(base) or (p.label if p else base)) if x)
 
 
-def _balance_grid(diag):
-    h = ["<div class='bgrid'><div></div>"]
-    for ph in PHASES:
-        h.append(f"<div class='bhead'>{ {'entrada': 'Entrada', 'meio': 'Meio da curva', 'saida': 'Saída'}[ph]}</div>")
-    for cl in CLASSES:
-        h.append(f"<div class='bhead' style='align-self:center'>{_e(CLASS_PT[cl].capitalize())}</div>")
-        for ph in PHASES:
-            v = diag.balance.get((ph, cl))
-            osr = diag.os_rate.get((ph, cl))
-            n = diag.counts.get((ph, cl), 0)
-            ev = f"<div class='small'>traseira a sair em {round(osr * 100)}% das passagens</div>" if osr and math.isfinite(osr) and osr > 0 else ""
-            fg = "#fff" if v is not None and math.isfinite(v) else "var(--quiet)"
-            heavy = bool(osr and math.isfinite(osr) and osr >= THR["os_event_rate"])
-            head = "traseira a sair" if heavy else _bal_txt(v)
-            if heavy:
-                ev = f"<div class='small'>em {round(osr * 100)}% das passagens</div>"
-            h.append(f"<div class='bcell' style='background:{_bal_colour(v, osr)};color:{fg}' title='{n} passagens'><b>{_e(head)}</b>{ev}"
-                     f"<div class='small' style='opacity:.8'>{n} passagens</div></div>")
-    h.append("</div>")
-    legend = (f"<div class='legend' style='margin-top:12px'><span><i style='background:{US_C};height:10px'></i>Subviragem (a frente não vira)</span>"
-              f"<span><i style='background:{OS_C};height:10px'></i>Sobreviragem (a traseira sai)</span>"
-              f"<span><i style='background:#2b2f36;height:10px'></i>Equilibrado (até {_n(THR['resid'], 2)}°)</span></div>")
-    return "".join(h) + legend
+def _serve(pid, table) -> str:
+    t = para_que_serve(pid)
+    sp = table.spec.get("params", {}).get(canon(pid), {})
+    if _partes(pid)[0] == "arb":  # o texto está escrito para quando o número alto é o macio; noutros carros é ao contrário
+        if not sp.get("stiffer"):
+            t = re.sub(r" \(número mais (alto|baixo)\)", "", t)
+        elif sp["stiffer"] == "up":
+            t = re.sub(r"número mais (alto|baixo)", lambda m: "número mais " + ("baixo" if m[1] == "alto" else "alto"), t)
+    if pid in ("abs", "tc") and not sp:
+        t = re.sub(r" Número mais alto:.*", "", t)
+    return t
 
 
-def _corner_chart(diag):
-    rows = [c for c in diag.corners if math.isfinite(c.get("meio", math.nan))]
-    if not rows:
-        return ""
-    W, rowh, left, right = 900, 26, 170, 70
-    H = rowh * len(rows) + 30
-    lim = max(1.0, max(abs(c["meio"]) for c in rows) * 1.15)
-    x0 = left + (W - left - right) / 2
-    sc = (W - left - right) / 2 / lim
-    parts = [f"<svg viewBox='0 0 {W} {H}' role='img' aria-label='Equilíbrio no meio de cada curva'>",
-             f"<line x1='{x0}' y1='4' x2='{x0}' y2='{H - 22}' class='zero'/>",
-             f"<text x='{x0 - 8}' y='{H - 6}' text-anchor='end' class='tick'>← sobreviragem</text>",
-             f"<text x='{x0 + 8}' y='{H - 6}' class='tick'>subviragem →</text>"]
-    for i, c in enumerate(rows):
-        y = 6 + i * rowh
-        v = c["meio"]
-        w = abs(v) * sc
-        x = x0 if v >= 0 else x0 - w
-        col = US_C if v > 0 else OS_C
-        lab = f"{diag.nomes.get(c['n']) or 'Curva ' + str(c['n'])} · {c['apex_kmh']:.0f} km/h"
-        parts.append(f"<g><title>Curva {c['n']} ({c['passes']} passagens): meio {_bal_txt(v)}; entrada {_bal_txt(c['entrada'])}; saída {_bal_txt(c['saida'])}</title>"
-                     f"<rect x='0' y='{y - 2}' width='{W}' height='{rowh}' fill='transparent'/>"
-                     f"<text x='{left - 10}' y='{y + 14}' text-anchor='end' class='tick'>{_e(lab)}</text>"
-                     f"<rect x='{x:.1f}' y='{y + 3}' width='{max(w, 1.5):.1f}' height='14' rx='4' fill='{col}'/>"
-                     f"<text x='{(x0 + w + 6) if v >= 0 else (x0 - w - 6):.1f}' y='{y + 14}' text-anchor='{'start' if v >= 0 else 'end'}' class='tick'>{_n(v, 2, '°')}</text></g>")
-    parts.append("</svg>")
-    return "".join(parts)
+def _cliques(n) -> str:
+    k = abs(n)
+    return f"{k} clique{'s' if k > 1 else ''} para a {'direita' if n > 0 else 'esquerda'}"
 
 
-def _tiles(items):
-    return "<div class='tiles'>" + "".join(f"<div class='tile'><div class='muted small'>{_e(k)}</div><div class='tile-v'>{v}</div></div>" for k, v in items) + "</div>"
-
-
-def _brake_traction(diag):
-    st, b, t = diag.style, diag.braking, diag.traction
-    items = [
-        ("Pressão máxima típica no travão", _n(b.get("peak_median", math.nan) * 100, 0, "%")),
-        ("Travagem com ABS ativo", _n(b.get("abs_median", math.nan) * 100, 0, "%")),
-        ("Travão ainda aplicado ao virar", _n(st.get("trail", math.nan) * 100, 0, "%") + (" · travas a virar" if st.get("trail_braker") else "")),
-        ("Rapidez a abrir o acelerador", _n(st.get("thr_rate", math.nan) * 100, 0, "% por s") + (" · agressivo" if st.get("aggressive_throttle") else "")),
-        ("Saídas com controlo de tração a cortar", _n(t.get("tc_median", math.nan) * 100, 0, "%")),
-        ("Saídas com a traseira a sair", _n(t.get("exit_os_rate", math.nan) * 100, 0, "%")),
-    ]
-    note = ("<p class='lead'>O teu estilo neste carro entra na escolha das mudanças. Por exemplo: quem trava a virar perde rotação se "
-            "a repartição for muito para a frente, e quem abre o acelerador depressa beneficia mais do controlo de tração e do diferencial do que da asa.</p>")
-    return note + _tiles(items)
-
-
-def _tyres(adv):
-    ty = adv["tyres"]
-    if not ty.get("rows"):
-        return "<div class='card muted'>Sem temperaturas dos pneus. Volta às boxes depois de um stint com o gravador aberto.</div>"
-    if not ty.get("available"):
-        return f"<div class='card muted'>{_e(ty.get('note', ''))}</div>"
-    temps = [x for r in ty["rows"] for x in (r["inner"], r["mid"], r["outer"])]
-    lo, hi = min(temps), max(temps)
-
-    def col(v):
-        f = (v - lo) / max(hi - lo, 1)
-        return _mix("#9fd0ff", "#ff9f6b", f)
-
-    boxes = []
-    for c in ("lf", "rf", "lr", "rr"):
-        r = next((x for x in ty["rows"] if x["c"] == c), None)
-        if r is None:
-            continue
-        order = [("Ext.", r["outer"]), ("Meio", r["mid"]), ("Int.", r["inner"])] if c in ("lf", "lr") else [("Int.", r["inner"]), ("Meio", r["mid"]), ("Ext.", r["outer"])]
-        cells = "".join(f"<div class='tcell' style='background:{col(v)}'>{v:.0f}°<small>{k}</small></div>" for k, v in order)
-        boxes.append(f"<div class='tyreb'><b>{_e(CORNER_PT[c].capitalize())}</b><div class='tcells'>{cells}</div>"
-                     f"<div class='small muted'>A frio {_e(r['cold'])} · a quente {_e(r['hot'])}</div></div>")
-    tips = "".join(f"<li>{_e(t['txt'])}" + (f" <b>{_e(t['target'].raw)}</b>" if t.get('target') else "") + "</li>" for t in ty["tips"])
-    tips = f"<ul class='why'>{tips}</ul>" if tips else "<p class='ok'>✔ Temperaturas equilibradas no piso.</p>"
-    return (f"<div class='card'><div class='tyre4'>{''.join(boxes)}</div>{tips}"
-            "<div class='src'>Leitura pelo manual (p. 12): centro vs bordas para a pressão, interior vs exterior para a cambagem. "
-            "Margem usada: centro ±3 °C das bordas; interior 0 a 10 °C mais quente do que o exterior (referência geral, a afinar).</div></div>")
-
-
-def _aero(diag, adv, spec):
-    t = spec.get("targets", {})
-    items = [("Velocidade máxima", _n(diag.speed.get("vmax_kmh"), 0, " km/h")),
-             ("Tempo no limitador em última mudança", _n(diag.speed.get("limiter_s_per_lap"), 1, " s por volta"))]
-    if diag.aero.get("available"):
-        items += [("Altura dianteira em reta", _n(diag.aero["front_mm"], 1, " mm")), ("Altura traseira em reta", _n(diag.aero["rear_mm"], 1, " mm"))]
-    h = [_tiles(items)]
-    md = t.get("max_downforce")
-    if md:
-        h.append(f"<div class='card'><b>Alvos da garagem do iRacing para este carro</b><ul class='why'>"
-                 f"<li>Máximo apoio: asa {_n(md['wing'], 1)}, altura dinâmica à frente {_n(md['front_rh_mm'], 1)} mm e atrás {_n(md['rear_rh_mm'], 1)} mm (±{_n(md['tol_mm'], 1)} mm).</li>"
-                 f"<li>Para mexer na asa sem mudar o equilíbrio: asa +1 com a frente −1,5 mm ou a traseira +5 mm.</li></ul>"
-                 f"<div class='src'>{_e(md['src'])}. As alturas em andamento só aparecem aqui se o iRacing gravar os canais de altura ao solo neste carro.</div></div>")
-    for c in adv["checks"]:
-        cls = {"aviso": "warn", "sugestao": "ok"}.get(c["kind"], "")
-        h.append(f"<div class='card'><span class='{cls}'>{'▲' if c['kind'] == 'aviso' else '●'}</span> {_e(c['txt'])}<div class='src'>{_e(c.get('src', ''))}</div></div>")
-    return "".join(h)
-
-
-def _straights(res):
-    cmp = res.get("straight") or {}
-    if not cmp.get("available"):
-        why = cmp.get("why", "")
-        return ("<div class='card muted'>Sem referência de outros carros neste stint" + (f" ({_e(why)})" if why else "") +
-                ". Grava numa sessão com outros carros da tua classe (treino aberto, qualificação ou corrida) para a app "
-                "comparar a tua velocidade nas retas com a deles.</div>")
-    h = [f"<p class='lead'>Referência: os {cmp['n_cars']} carros do {_e(cmp['pool'])} nesta sessão, só passagens sem aspiração. "
-         "Se sais da curva igual e chegas ao fim da reta mais lento, é o carro. Se já sais mais lento, é a condução.</p>",
-         "<div class='card scroll'><table><tr><th>Reta</th><th>Saída da curva<br><span class='muted small'>tu / outros</span></th>"
-         "<th>Fim da reta<br><span class='muted small'>tu / outros</span></th><th>Perdes ao longo da reta</th><th>Causa</th></tr>"]
-    for r in cmp["rows"]:
-        cls = "ok" if r["verdict"] == "igual ou melhor" else ("bad" if "carro" in r["cause"] else "warn")
-        h.append(f"<tr><td>{r['start_m']:.0f} m → {r['end_m']:.0f} m</td>"
-                 f"<td>{r['my_exit']:.0f} / {r['ref_exit']:.0f} km/h</td><td>{r['my_end']:.0f} / {r['ref_end']:.0f} km/h</td>"
-                 f"<td>{_n(r['gain_gap'], 0, ' km/h')}</td><td class='{cls}'>{_e(r['verdict'])}{(' · ' + _e(r['cause'])) if r['cause'] else ''}</td></tr>")
-    h.append("</table></div>")
-    return "".join(h)
-
-
-def _setup_table(res):
-    rows = summary(res["table"], res["params"])
-    themes = {}
-    for r in rows:
-        themes.setdefault(r["theme"], []).append(r)
-    h = ["<p class='lead'>Cada parâmetro com o passo entre cliques e os limites. "
-         "<b>Manual</b> = do manual oficial; <b>aprendido</b> = visto na tua garagem; <b>provável</b> = deduzido dos setups das tuas sessões (confirma no jogo); <b>por confirmar</b> = a app ainda não viu este salto; aprende-o quando fizeres a mudança.</p>"]
-    for th, rs in themes.items():
-        h.append(f"<h3>{_e(th)}</h3><div class='card scroll'><table><tr><th>Parâmetro</th><th>Valor</th><th>Passo</th><th>Limites</th><th>Fonte</th></tr>")
-        for r in rs:
-            if r["options"]:
-                step, lim = "lista", " · ".join(r["options"])
-            else:
-                unit = {"clicks": "clique", "deg": "°"}.get(r["unit"], r["unit"])
-                step = (_n(r["step"], 3).rstrip("0").rstrip(",") + (" " + unit if unit else "")) if r["step"] else ("valores irregulares" if r["neighbours"] else "–")
-                fmt = lambda x: f"{x:g}".replace(".", ",")  # noqa: E731
-                if r["lo"] is None or r["hi"] is None or (r["lo"] == r["hi"] and not r["lo_known"]):
-                    lim = "–"
-                else:
-                    lim = f"{fmt(r['lo'])}{'' if r['lo_known'] else '*'} a {fmt(r['hi'])}{'' if r['hi_known'] else '*'}"
-            col = {"manual": "ok", "aprendido": "ok", "provável": "warn", "por confirmar": "warn"}.get(r["source"], "")
-            h.append(f"<tr><td>{_e(r['name'])}</td><td>{_e(r['value'])}</td><td>{_e(step)}</td><td>{_e(lim)}</td><td class='{col}'>{_e(r['source'])}</td></tr>")
-        h.append("</table></div>")
-    h.append("<p class='muted small'>* limite visto até agora, não confirmado pelo manual.</p>")
-    return "".join(h)
-
-
-def _history(res):
-    hist = res["history"]
-    if not hist:
-        return "<div class='card muted'>Ainda não há testes. Faz a mudança sugerida, grava um novo stint e corre o relatório outra vez.</div>"
-    h = []
-    for ev in reversed(hist):
-        v = ev["verdict"]
-        cls = "ok" if v.startswith("melhor") or "melhor no" in v else ("bad" if "pior" in v else "warn")
-        ch = "; ".join(f"{pid}: {a} → {b}" for pid, a, b in ev["changes"]) or "sem mudanças"
-        params = res["params"]
-        ch = "; ".join(f"{params[pid].name if pid in params else pid}: {a} → {b}" for pid, a, b in ev["changes"]) or ch
-        line = f"<div class='hist'><div><span class='badge {cls}' style='border:1px solid currentColor'>{_e(v)}</span> <b>{_e(ch)}</b></div>"
-        a, b = ev.get("before"), ev.get("after")
-        if a and b:
-            line += (f"<div class='small'>Volta de referência (mediana das melhores): {_lap(a['med'])} → {_lap(b['med'])} "
-                     f"({'+' if ev['delta'] >= 0 else '−'}{_n(abs(ev['delta']), 3)} s; ruído ±{_n(ev['noise'], 3)} s; {a['n']} e {b['n']} voltas)</div>")
-        for x in ev.get("behaviour", []):
-            tag = "ok" if x["better"] else ("bad" if x["worse"] else "muted")
-            line += f"<div class='small {tag}'>{_e(x['label'])}: {_n(x['before'], 2, '°')} → {_n(x['after'], 2, '°')} (positivo = subviragem)</div>"
-        ca, cb = ev.get("cond_before"), ev.get("cond_after")
-        if ca or cb:
-            line += f"<div class='small muted'>Condições: {_e(_cond_txt(ca).strip(' ·'))} → {_e(_cond_txt(cb).strip(' ·'))}</div>"
-        if ev.get("why"):
-            line += f"<div class='small warn'>{_e(ev['why'])}</div>"
-        if ev.get("revert"):
-            rv = "; ".join(f"{params[pid].name if pid in params else pid} de volta a {old}" for pid, old in ev["revert"])
-            line += f"<div class='small bad'>Volta atrás: {_e(rv)}.</div>"
-        h.append(line + "</div>")
-    return "<div class='card'>" + "".join(h) + "</div>"
-
-
-def _cond_txt(c):
-    if not c:
-        return ""
-    parts = []
-    if "air_c" in c:
-        parts.append(f"ar {c['air_c']:.0f} °C")
-    if "track_c" in c:
-        parts.append(f"pista {c['track_c']:.0f} °C")
-    parts.append("molhado" if c.get("wet") else "seco")
-    return " · " + ", ".join(parts)
-
-
-def _section(res, sid, hidden):
-    last, adv = res["last"], res["advice"]
-    diag = last.diag
-    laps = sorted(l.lap_time for l in last.laps if l.meta.get("valid", True))
-    h = [f"<section class='session' id='{sid}'{' hidden' if hidden else ''}>"]
-    h.append(f"<div class='hero'><div class='muted small'>iRacing · {_e(res['spec'].get('class', ''))} · setup do stint de {_e(last.start[:16].replace('T', ' '))}</div>"
-             f"<h1>{_e(res['car'])}</h1><div class='sub'>{_e(res['track'])} · {len(last.laps)} voltas com este setup, {diag.laps_used} usadas{_cond_txt(last.cond)}</div>"
-             "<div class='kpis'>"
-             f"<div class='kpi'><div class='k'>Melhor volta com este setup</div><div class='v'>{_lap(laps[0] if laps else math.nan)}</div></div>"
-             f"<div class='kpi'><div class='k'>Sintomas do carro</div><div class='v'>{len([s for s in diag.symptoms if s.driver_share < 0.5])}</div></div>"
-             f"<div class='kpi'><div class='k'>Para resolver a conduzir</div><div class='v'>{len(adv['driver'])}</div></div>"
-             f"<div class='kpi'><div class='k'>Testes feitos</div><div class='v'>{len(res['history'])}</div></div></div></div>")
-    for w in diag.warnings:
-        h.append(f"<div class='card'><span class='warn'>▲</span> {_e(w)}</div>")
-    h.append("<div><div class='ptabs'>" + "".join(
-        f"<button data-p='{k}' class='{'on' if i == 0 else ''}'>{t}</button>" for i, (k, t) in enumerate(
-            [("p1", "Próximo passo"), ("p2", "Equilíbrio"), ("p3", "Travagem e tração"), ("p4", "Pneus"),
-             ("p8", "Velocidade em reta"), ("p5", "Aero e caixa"), ("p6", "O teu setup"), ("p7", "Testes")])) + "</div>")
-    # 1 próximo passo
-    drv = "".join(f"<div class='habit'><span class='warn'>▲</span> {_e(t['txt'])}</div>" for t in adv["driver"])
-    extra = [c for c in adv["checks"] if c["kind"] in ("sugestao", "aviso")]
-    also = ""
-    if extra:
-        also = ("<h2>Face aos outros e às condições</h2><p class='lead'>Comparação com os outros carros da sessão, com o manual e com o tempo que faz.</p>" +
-                "".join(f"<div class='card'><span class='{'warn' if c['kind'] == 'aviso' else 'ok'}'>{'▲' if c['kind'] == 'aviso' else '●'}</span> {_e(c['txt'])}"
-                        f"<div class='src'>{_e(c.get('src', ''))}</div></div>" for c in extra))
-    espera = ("<div class='card'><span class='warn'>▲</span> Primeiro faz as mudanças do «Setup completo para hoje». "
-              "O que está aqui em baixo foi medido no carro antigo e só vale se o problema continuar depois disso.</div>"
-              if (res.get("completo") or {}).get("mudancas") else
-              "<div class='card'><span class='warn'>▲</span> Primeiro faz as mudanças de «Antes de saíres para a pista». "
-              "O que está aqui em baixo só vale se o problema continuar depois disso.</div>"
-              if any(m["id"] == "asa" for m in (res.get("arranque") or {}).get("mudancas", [])) else "")
-    h.append("<div class='pane' data-p='p1'>" + espera + _main_card(adv["main"], diag, adv["together"]) + also + _alt_cards(adv["alternatives"]) +
-             ("<h2>Primeiro, a condução</h2><p class='lead'>Isto não se resolve com setup: muda de volta para volta conforme conduzes.</p>"
-              f"<div class='card'>{drv}</div>" if drv else "") + "</div>")
-    # 2 equilíbrio
-    sm = diag.steer
-    h.append("<div class='pane' data-p='p2' hidden><h2>Como o carro se comporta</h2>"
-             "<p class='lead'>Ângulo de subviragem perto do limite: quanto volante dás a mais (azul) ou a menos (laranja) do que a curva pede, "
-             "em graus nas rodas. Medido em cada passagem, a partir do volante e da rotação real do carro.</p>"
-             f"<div class='card'>{_balance_grid(diag)}</div>"
-             "<h2>Meio de cada curva</h2><p class='lead'>Passa o rato por cima de uma curva para ver entrada e saída.</p>"
-             f"<div class='card'>{_corner_chart(diag)}</div>"
-             f"<p class='muted small'>Modelo da direção: ajuste {_n(sm.r2 * 100, 1)}% em {sm.n} amostras; gradiente de subviragem do carro "
-             f"{_n(sm.gradient_deg_per_g, 2)}° por g. Limiares provisórios: a afinar com as tuas voltas reais.</p></div>")
-    h.append(f"<div class='pane' data-p='p3' hidden><h2>Travagem e tração</h2>{_brake_traction(diag)}</div>")
-    h.append(f"<div class='pane' data-p='p4' hidden><h2>Pneus</h2><p class='lead'>Temperaturas que o iRacing mostra depois de voltares às boxes.</p>{_tyres(adv)}</div>")
-    h.append(f"<div class='pane' data-p='p8' hidden><h2>Velocidade em reta face aos outros</h2>{_straights(res)}</div>")
-    h.append(f"<div class='pane' data-p='p5' hidden><h2>Aerodinâmica e caixa</h2>{_aero(diag, adv, res['spec'])}</div>")
-    h.append(f"<div class='pane' data-p='p6' hidden><h2>O teu setup</h2>{_setup_table(res)}</div>")
-    h.append(f"<div class='pane' data-p='p7' hidden><h2>Testes antes / depois</h2><p class='lead'>Cada vez que mudas o setup, a app compara com o stint anterior. "
-             "As 2 primeiras voltas de cada stint ficam de fora (pneus a aquecer).</p>" + _history(res) + "</div>")
-    h.append("</div></section>")
-    return "".join(h)
-
-
-# ---------------------------------------------------------------------------
-# Vista simples (v2): o que o piloto precisa de saber, e porque pode confiar
-# ---------------------------------------------------------------------------
-
-SIMPLE_CSS = """
-main{max-width:720px}
-.s-head{margin:4px 0 18px}.s-head h1{font-size:26px;margin:0;line-height:1.2}.s-head .sub{color:var(--quiet);font-size:14px;margin-top:4px}
-.chip{display:inline-block;background:var(--card2);border-radius:999px;padding:3px 10px;font-size:12.5px;margin:6px 6px 0 0;color:var(--ink)}
-.verdict{border-radius:14px;padding:14px 16px;margin:0 0 14px;border:1px solid}
-.verdict b{font-size:16.5px}.verdict .small{margin-top:4px;opacity:.85}
-.v-good{background:#0f2414;border-color:#1f5a2a}.v-bad{background:#2a1214;border-color:#6b2328}.v-mid{background:#2a230f;border-color:#6b5520}.v-none{background:var(--card);border-color:var(--line)}
-.do{background:linear-gradient(135deg,#17283b,#1d1d1d 75%);border:1px solid #2b4766;border-radius:16px;padding:18px 18px 16px}
-.do .eyebrow{margin-bottom:4px}.do h2{margin:0 0 12px;font-size:22px}
-.move{background:rgba(0,0,0,.32);border-radius:12px;padding:12px 14px;margin:8px 0}
-.move .what{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
-.move .from-to{font-size:22px;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
-.move .from-to i{font-style:normal;color:var(--quiet);margin:0 8px;font-weight:400}
-.move .how{font-size:13px;color:var(--quiet);margin-top:4px}
-.parte{font-size:18px;margin:22px 0 8px;padding-top:16px;border-top:1px solid rgba(255,255,255,.14)}
-.efeito{margin:14px 0 4px}.efeito b{font-size:15.5px}.efeito ul{list-style:none;margin:6px 0 0;padding:0}.efeito li{display:grid;grid-template-columns:22px 1fr;font-size:15px;padding:3px 0}
-.efeito .troca{margin-top:10px}
-.reason{font-size:15.5px;margin:12px 0 4px}.feel{color:var(--quiet);font-size:14px;margin:0}
-.trust{list-style:none;padding:0;margin:8px 0 0}.trust li{display:grid;grid-template-columns:24px 1fr;gap:6px;padding:9px 0;border-top:1px solid var(--line);font-size:14.5px}
-.trust li:first-child{border-top:0}.trust .ic{font-weight:800}.trust .small{color:var(--quiet)}
-.sec{font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--quiet);margin:26px 0 8px}
-.carmap{display:grid;grid-template-columns:70px repeat(3,1fr);gap:5px;font-size:13px}
-.carmap .h{color:var(--quiet);font-size:12px;padding:2px 4px;align-self:end}
-.carmap .c{border-radius:8px;padding:9px 6px;text-align:center;font-weight:600;background:#23262b;color:#9fb0a4}
-.carmap .us{background:#173153;color:#cfe3ff}.carmap .os{background:#4a2512;color:#ffd9c4}
-.vs-row{padding:10px 0;border-top:1px solid var(--line)}.vs-row:first-child{border-top:0}
-.vs-row .t{display:flex;justify-content:space-between;gap:10px;font-size:14.5px}.vs-row .t b{white-space:nowrap}
-.bars{display:grid;grid-template-columns:52px 1fr 64px;gap:4px 8px;align-items:center;font-size:12.5px;color:var(--quiet);margin-top:6px}
-.bars .b{height:9px;border-radius:0 4px 4px 0;background:#4d5562}.bars .me{background:#338ced}.bars .n{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink)}
-.next{counter-reset:n;list-style:none;padding:0;margin:0}.next li{counter-increment:n;display:grid;grid-template-columns:28px 1fr;gap:6px;padding:8px 0;border-top:1px solid var(--line);font-size:14.5px}
-.next li:first-child{border-top:0}.next li::before{content:counter(n);background:var(--card2);border-radius:999px;width:22px;height:22px;display:grid;place-items:center;font-size:12px;font-weight:700}
-.next .small{color:var(--quiet)}
-details.more{margin-top:28px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 16px}
-details.more summary{cursor:pointer;font-weight:600;color:var(--quiet)}
-details.more main,details.more .wrap{max-width:none}
-@media(max-width:520px){.move .from-to{font-size:19px}.carmap{grid-template-columns:58px repeat(3,1fr);font-size:12px}}
-"""
-
-PH_TXT = {"entrada": "a entrar", "meio": "no meio", "saida": "a sair"}
-CL_TXT = {"lenta": "das curvas lentas", "media": "das curvas médias", "rapida": "das curvas rápidas"}
-
-
-def _plain_symptom(kind, phase, cls) -> str:
-    what = "A traseira foge" if kind == "OS" else "A frente não vira (sai de frente)"
-    where = {"entrada": "na entrada", "meio": "no meio", "saida": "na saída"}[phase]
-    return f"{what} {where} {CL_TXT[cls]}"
+def _sintoma(kind, phase, cls) -> str:
+    return (f"{'A traseira foge' if kind == 'OS' else 'A frente não vira'} "
+            f"{ {'entrada': 'na entrada', 'meio': 'no meio', 'saida': 'na saída'}[phase]} {CL_TXT[cls]}")
 
 
 def _freq(p) -> str:
-    if p is None or not math.isfinite(p):
+    if not _ok(p):
         return ""
     k = round(p * 10)
-    if k >= 10:
-        return "em quase todas as passagens"
-    if k >= 1:
-        return f"em {k} de cada 10 passagens"
-    return f"em {max(1, round(p * 100))}% das passagens"
+    return "em quase todas as passagens" if k >= 10 else f"em {k} de cada 10 passagens" if k >= 1 else "de vez em quando"
 
 
-def _name_of(params, pid):
-    return params[pid].name if pid in params else pid
-
-
-def _verdict_box(res, adv):
-    hist = res["history"]
-    if not hist:
-        return ("<div class='verdict v-none'><b>Primeiro stint com este setup.</b>"
-                "<div class='small'>Depois de fazeres a mudança abaixo, a app compara as voltas e diz-te se resultou.</div></div>")
-    ev = hist[-1]
-    params = res["params"]
-    ch = ", ".join(f"{_name_of(params, pid)} {a} → {b}" for pid, a, b in ev["changes"]) or "sem mudanças"
-    v = ev["verdict"]
-    d, noise = ev.get("delta"), ev.get("noise")
-    a, b = ev.get("before") or {}, ev.get("after") or {}
-    num = ""
-    if d is not None:
-        num = (f"{_n(abs(d), 2)} s {'mais rápido' if d < 0 else 'mais lento'} por volta "
-               f"({a.get('n', '?')} voltas antes, {b.get('n', '?')} depois; a variação normal das tuas voltas é ±{_n(noise, 2)} s).")
-    if v == "melhorou":
-        cls, head = "v-good", f"✔ Resultou: {ch}. Fica assim."
-    elif "pior" in v:
-        rv = "; ".join(f"{_name_of(params, pid)} de volta a {old}" for pid, old in ev.get("revert", []))
-        cls, head = "v-bad", f"✖ Não resultou: {ch}. Volta atrás ({rv})."
-    elif "melhor no comportamento" in v:
-        cls, head = "v-good", f"✔ {ch}: mesmo tempo, carro mais equilibrado. Fica assim."
-    else:
-        cls, head = "v-mid", f"● {ch}: ainda sem conclusão."
-    extra = []
-    if v == "inconclusivo" or ev.get("why"):
-        if ev.get("why"):
-            extra.append(_e(ev["why"]))
-        elif d is not None:
-            extra.append("A diferença é menor do que a variação normal das tuas voltas. Faz mais voltas limpas para ter a certeza.")
-    # continuidade: um efeito secundário da última mudança é o que tratamos agora
-    m = adv.get("main")
-    worse = [x for x in ev.get("behaviour", []) if x.get("worse")]
-    if m and worse:
-        by_label = {t.label: t for t in m.targets}
-        hit = [by_label[x["label"]] for x in worse if x["label"] in by_label]
-        if hit:
-            t = hit[0]
-            txt = _plain_symptom(t.kind, t.phase, t.cls)
-            extra.append(f"Efeito secundário: {txt[0].lower() + txt[1:]} um pouco mais. É isso que a mudança de agora corrige.")
-    return (f"<div class='verdict {cls}'><div class='eyebrow' style='color:inherit;opacity:.7'>Último teste</div><b>{_e(head)}</b>"
-            + (f"<div class='small'>{_e(num)}</div>" if num else "") + "".join(f"<div class='small'>{x}</div>" for x in extra) + "</div>")
-
-
+# -- efeitos de uma mudança ----------------------------------------------------
 # Contrapartidas do manual que não cabem nos efeitos por fase.
 CUSTO = {"bias_fwd": "As rodas da frente bloqueiam mais facilmente.",
          "tc_up": "Se cortar demais, o carro acelera menos à saída.",
@@ -531,8 +179,6 @@ CUSTO = {"bias_fwd": "As rodas da frente bloqueiam mais facilmente.",
          "camber_f_more": "Trava um pouco pior em linha reta.",
          "spring_f_soft": "O carro fica menos firme a alta velocidade.",
          "spring_r_soft": "O carro fica menos firme a alta velocidade."}
-SENTE = {"mec": "Sente-se mais nas curvas lentas.", "aero": "Sente-se mais nas curvas rápidas.",
-         "tudo": "Sente-se em todas as curvas."}
 EXTRA = {"tracao": ("Mais tração ao acelerar.", "Menos tração ao acelerar."),
          "travagem": ("Mais estável a travar.", "Menos estável a travar."),
          "corretores": ("Passa melhor nos corretores e nas lombas.", "Salta mais nos corretores e nas lombas."),
@@ -561,396 +207,865 @@ def efeitos(r, targets=()) -> tuple[list[str], list[str]]:
     return bom, troca
 
 
-def _efeito_html(r, targets) -> str:
-    bom, troca = efeitos(r, targets)
-    li = lambda xs, c, i: "<ul>" + "".join(f"<li><span class='{c}'>{i}</span><span>{_e(x)}</span></li>" for x in xs) + "</ul>"
-    sente = f"<p class='feel' style='margin-top:6px'>{SENTE[r.profile]}</p>" if any(abs(v) >= 0.15 for v in r.eff.values()) else ""
-    return (f"<div class='efeito'><b>O que vai mudar no carro</b>{li(bom, 'ok', '✔')}"
-            + (f"<div class='troca'><b>Em troca</b>{li(troca, 'warn', '▼')}</div>" if troca else "") + f"{sente}</div>")
+# -- o que mudar agora ---------------------------------------------------------
+AVISO = {"sentido": "Ainda não sei para que lado é neste carro: não há manual na app e o jogo não o diz. Muda 1 passo e faz as voltas; se o carro fizer o contrário do que procuras, era o outro lado.",
+         "por confirmar": "O valor final é o que o jogo mostrar: a app ainda não viu este passo na tua garagem.",
+         "provável": "Confirma no jogo: este passo foi deduzido das tuas sessões.",
+         "cerca": "Escolhe o valor mais próximo que o jogo deixar: a app ainda não viu este passo na tua garagem."}
 
 
-def _efeito_txt(r, targets) -> str:
-    bom, troca = efeitos(r, targets)
-    if troca:
-        troca = [troca[0][0].lower() + troca[0][1:]] + troca[1:]
-    return " ".join(bom) + (" Em troca, " + " ".join(troca) if troca else "")
+def _da_folha(m, res) -> dict:
+    params, table = res["params"], res["table"]
+    pids = m["pids"] or [""]
+    p, n = params.get(pids[0]), None
+    if p is not None and p.value.is_number and "/" not in f"{m['atual']}{m['proposto']}" and m.get("origem") != "cerca":
+        passo, novo = table.info(p).step, re.match(r"[+-]?\d+(?:\.\d+)?", m["proposto"])
+        if passo and novo:
+            k = (float(novo.group()) - p.value.num) / passo
+            n = round(k) if abs(k - round(k)) < 0.05 and round(k) else None
+    return {"pids": m["pids"], "nome": _nome(pids, params=params) if m["pids"] else m["nome"], "de": m["atual"], "para": m["proposto"], "n": n,
+            "serve": _serve(pids[0], table), "porque": m["porque"], "bom": [], "troca": [], "aviso": m.get("aviso") or AVISO.get(m.get("origem"), "")}
 
 
-def _move_html(p, tgt, n, note):
-    loc = garage_location(p.path) or p.name
-    if n is None:
-        return (f"<div class='move'><div class='what'><b>{_e(p.name)}</b><span class='from-to'>{_e(p.value.raw)}</span></div>"
-                f"<div class='how warn'>{_e(note)}</div></div>")
-    k = abs(n)
-    side = "direita (+)" if n > 0 else "esquerda (−)"
-    after = _e(tgt.raw) if tgt is not None else "?"
-    how = f"Garagem › {_e(loc)} · {k} clique{'s' if k > 1 else ''} na seta da {side}"
-    warn = ""
-    if tgt is None or note == "por confirmar":
-        warn = "<div class='how warn'>Ainda não vi este passo na tua garagem: o valor final é o que o jogo mostrar depois do clique.</div>"
-    elif note == "provável":
-        warn = "<div class='how warn'>Passo deduzido das tuas sessões: confirma que o jogo mostra este valor depois do clique.</div>"
-    return (f"<div class='move'><div class='what'><b>{_e(p.name)}</b><span class='from-to'>{_e(p.value.raw)}<i>→</i>{after}</span></div>"
-            f"<div class='how'>{how}</div>{warn}</div>")
+SENTIDO = ("arb", "tc", "abs", "lsc", "hsc", "lsr", "hsr")  # noutros carros o número pode andar ao contrário
 
 
-def _junto_txt(s) -> str:
-    """Porque é que esta mudança se faz com a primeira."""
-    _, novo, zonas = s.junto
-    if novo:
-        return "Trata de outro problema: " + "; ".join(_plain_symptom(t.kind, t.phase, t.cls).lower() for t in novo) + "."
-    return "Compensa a primeira, que sozinha podia piorar o carro " + "; ".join(f"{PH_TXT[p]} {CL_TXT[c]}" for p, c in zonas) + "."
+def _sentido_certo(pid, table) -> bool:
+    base, sp = _partes(pid)[0], table.spec.get("params", {}).get(canon(pid), {})
+    if base not in SENTIDO:
+        return True
+    return bool(sp.get("stiffer") or sp.get("more_damping") or (base in ("tc", "abs") and (sp.get("dry") or sp.get("max"))))
 
 
-def _do_card(res, adv):
+def _da_sugestao(s, res, porque) -> list[dict]:
+    """Uma sugestão pode mexer nas duas rodas do eixo: mostra-se uma linha por eixo."""
+    grupos: dict = {}
+    for p, tgt, n, nota in s.changes:
+        k = (canon(p.pid), p.value.raw, tgt.raw if tgt is not None else None, n)
+        grupos.setdefault(k, []).append((p, tgt, n, nota))
+    bom, troca = efeitos(s.remedy, s.targets)
+    out = []
+    for i, g in enumerate(grupos.values()):
+        p, tgt, n, nota = g[0]
+        pids = [x[0].pid for x in g]
+        certo = _sentido_certo(p.pid, res["table"])
+        efeito = re.sub(r".*\((.*)\)$", r"\1", s.remedy.action)
+        if not certo:  # sem manual não se sabe para que lado anda o número: diz-se o efeito e o jogo mostra o lado
+            tgt, n, nota = None, None, "sentido"
+        out.append({"pids": pids, "nome": _nome(pids, params=res["params"]), "de": p.value.raw, "para": (tgt.text or tgt.raw) if tgt is not None and not tgt.is_number
+                    else tgt.raw if tgt is not None else efeito, "n": n, "serve": _serve(p.pid, res["table"]), "porque": porque if not i else "",
+                    "bom": bom if not i else [], "troca": troca if not i else [], "aviso": AVISO.get(nota, "" if n is not None else _maiuscula(str(nota)))})
+    return out
+
+
+def agora(res) -> dict:
+    """{'titulo', 'frase', 'itens', 'afinar'}: a única lista de mudanças da app; os outros ecrãs usam a mesma."""
+    fc, adv, last = res.get("completo") or {}, res.get("advice"), res.get("last")
+    mud = fc.get("mudancas") or []
+    al = fc.get("alvo") or {}
+    if al.get("aplicado"):
+        # o plano já está no carro: agora são as voltas que decidem, sem número fixo
+        feitas = f" Já tens {al['feitas']} volta{'s' if al['feitas'] != 1 else ''} com ele." if al.get("feitas") else ""
+        return {"titulo": "Agora conduz", "itens": [], "folha": True,
+                "frase": f"{al.get('titulo', '')} já está na garagem. Conduz à vontade sem mexer em mais nada: as primeiras "
+                         f"{al.get('aquecimento', 2)} voltas de cada saída não contam (pneus frios) e a app diz-te assim que as voltas "
+                         f"mostrarem se resultou.{feitas} " + al.get("depois", "")}
+    testes = [it for it in fc.get("folha") or [] if it.get("por_testar")]
+    if testes and not mud:
+        # já aplicaste uma mudança: a app não pede mais nada até haver voltas com ela
+        feitas = _lista(f"{it['nome'].lower()} de {it['por_testar']['de']} para {it['por_testar']['para']}" for it in testes)
+        return {"titulo": "Agora conduz", "itens": [], "folha": True,
+                "frase": f"Já mudaste {feitas}. Conduz à vontade sem mexer em mais nada: a app compara com as voltas de antes "
+                         "e diz-te assim que houver resposta. Só pede para voltar atrás se as voltas o mostrarem."}
+    if not mud and not fc.get("folha"):
+        # sem folha completa ficam as mudanças pela referência da pista e pelas condições
+        ids = {"asa": ["wing"], "pressao_f": ["pressure_lf", "pressure_rf"], "pressao_r": ["pressure_lr", "pressure_rr"],
+               "camber_f": ["camber_lf", "camber_rf"], "camber_r": ["camber_lr", "camber_rr"]}
+        mud = [{"pids": ids.get(m["id"], []), "nome": m["titulo"], "atual": m["de"], "proposto": m["para"], "porque": m["porque"],
+                "origem": m.get("nota")} for m in (res.get("arranque") or {}).get("mudancas", [])]
+    if mud:
+        itens = [_da_folha(m, res) for m in mud]
+        frase = ("Faz todas antes de saíres: foram escolhidas para funcionar em conjunto." if len(itens) > 1 else "Só esta. O resto do setup fica como está.")
+        if fc.get("alvo") and fc["alvo"].get("nota"):
+            frase = f"{fc['alvo']['titulo']} {fc['alvo']['nota']}".strip()
+        mais, depois = _acrescenta(res, itens)
+        if mais:
+            frase = "Faz todas antes de saíres."
+        return {"titulo": _titulo(itens + mais), "frase": frase, "itens": itens + mais, "folha": True, "depois": depois}
+    if last is None or adv is None:
+        return {"titulo": "Conduz primeiro com este setup", "itens": [], "folha": False,
+                "frase": "Ainda não há voltas limpas para saber o que este carro pede. A app avalia cada volta e diz aqui quando houver alguma coisa a mudar."}
     s = adv["main"]
-    diag = res["last"].diag
     if s is None and adv.get("parado"):
         p = adv["parado"]
-        alvo, risco = (("a frente virar melhor", "deixar a traseira solta demais") if p["lado"] < 0 else ("prender a traseira", "pôr o carro a sair mais de frente"))
-        return ("<div class='do'><div class='eyebrow'>Faz isto agora</div><h2>Não mexas mais no setup.</h2>"
-                f"<p class='reason'>Já fizeste {p['n']} testes seguidos para {alvo} e nenhum mudou o carro ou o tempo de forma que se consiga medir. "
-                f"Insistir no mesmo sentido só arrisca {risco}.</p><p class='feel'>Fica com o setup atual. O ecrã Condução mostra onde perdes mais tempo.</p></div>")
+        alvo, risco = (("a frente virar melhor", "deixar a traseira solta demais") if p["lado"] < 0 else
+                       ("prender a traseira", "pôr o carro a sair mais de frente"))
+        return {"titulo": "Não mexas mais no setup", "itens": [], "folha": False,
+                "frase": f"Já fizeste {p['n']} testes seguidos para {alvo} e nenhum mudou o carro ou o tempo de forma que se consiga medir. "
+                         f"Insistir no mesmo sentido só arrisca {risco}."}
     if s is None:
-        return ("<div class='do'><div class='eyebrow'>Faz isto agora</div><h2>Não mexas no setup.</h2>"
-                "<p class='reason'>O carro está equilibrado em todas as zonas medidas. O tempo que falta está na condução (vê abaixo).</p></div>")
-    r = s.remedy
-    t0 = s.targets[0] if s.targets else None
-    reason = ""
-    if t0 is not None:
-        reason = f"{_plain_symptom(t0.kind, t0.phase, t0.cls)} ({diag.onde(t0.corners)}), {_freq(t0.consistency) or 'de forma repetida'}."
-        if t0.kind == "OS" and t0.consistency < 0.5:
-            reason = reason[:-1] + " — o suficiente para perderes tração e velocidade de saída."
-    more = [x for x in s.targets[1:]]
-    if more:
-        reason += " Também ajuda: " + "; ".join(_plain_symptom(x.kind, x.phase, x.cls).lower() for x in more) + "."
-    feel = r.why[0].upper() + r.why[1:] + "."
-    side = ""
-    juntas = adv["together"]
-    tratadas = {z for x in juntas for z in x.junto[2]}
-    zonas = [z for z in s.side if z not in tratadas]
-    if zonas:
-        zs = "; ".join(f"{PH_TXT[p]} {CL_TXT[c]}" for p, c in zonas)
-        side = f"<p class='feel warn'>Pode mexer um pouco {_e(zs)}. A app vai medir.</p>"
-    moves = "".join(_move_html(*c) for c in s.changes)
-    if juntas:
-        n = len(juntas) + 1
-        partes = [f"<h3 class='parte'>1. {_e(s.title)}</h3>{moves}{_efeito_html(r, s.targets)}<p class='reason'><b>Porquê:</b> {_e(reason)}</p>"]
-        for i, x in enumerate(juntas, 2):
-            partes.append(f"<h3 class='parte'>{i}. {_e(x.title)}</h3>" + "".join(_move_html(*c) for c in x.changes) +
-                          _efeito_html(x.remedy, x.targets) + f"<p class='reason'><b>Porquê junto:</b> {_e(_junto_txt(x))}</p>")
-        return (f"<div class='do'><div class='eyebrow'>Faz isto agora</div><h2>{n} mudanças, feitas juntas</h2>"
-                "<p class='feel'>Faz todas antes de ires para a pista. A app mede o resultado do conjunto.</p>" + "".join(partes) + side + "</div>")
-    return (f"<div class='do'><div class='eyebrow'>Faz isto agora</div><h2>{_e(s.title)}</h2>{moves}{_efeito_html(r, s.targets)}"
-            f"<p class='reason'><b>Porquê:</b> {_e(reason)}</p><p class='feel'>{_e(feel)}</p>{side}</div>")
+        duvidas, zonas = getattr(last.diag, "por_confirmar", None) or [], getattr(last.diag, "por_medir", None) or []
+        if duvidas or zonas:
+            t = duvidas[0] if duvidas else None
+            visto = (f"Parece que {_sintoma(t.kind, t.phase, t.cls)[0].lower()}{_sintoma(t.kind, t.phase, t.cls)[1:]}, mas ainda não se repete o suficiente para mexer no setup. " if t else
+                     f"Até agora nada pede uma mudança, mas {PH_TXT[zonas[0][0]]} {CL_TXT[zonas[0][1]]} as tuas passagens ainda variam muito entre si. ")
+            return {"titulo": "Ainda não há dados que cheguem para mudar", "itens": [], "folha": False,
+                    "frase": visto + "Continua a conduzir: a app avalia cada volta e acrescenta aqui a mudança quando houver prova."}
+        return {"titulo": "O setup está pronto, não mexas", "itens": [], "folha": False, "pronto": True,
+                "frase": "O carro está equilibrado em todas as curvas que a app mediu."}
+    porque = ""
+    if s.targets:
+        t = s.targets[0]
+        porque = f"{_sintoma(t.kind, t.phase, t.cls)} ({last.diag.onde(t.corners)}), {_freq(t.consistency)}."
+    itens = _da_sugestao(s, res, f"{porque} {_maiuscula(s.remedy.why)}.".strip())
+    for x in adv["together"]:
+        _, novo, zonas = x.junto
+        pq = ("Trata de outro problema: " + "; ".join(_sintoma(t.kind, t.phase, t.cls).lower() for t in novo) + "." if novo else
+              "Compensa a primeira, que sozinha podia piorar o carro " + "; ".join(f"{PH_TXT[p]} {CL_TXT[c]}" for p, c in zonas) + ".")
+        itens += _da_sugestao(x, res, pq)
+    return {"titulo": _titulo(itens), "itens": itens, "folha": False, "frase": porque if len(itens) == 1 else "Faz todas antes de saíres: a app mede o resultado do conjunto."}
 
 
-def _trust(res, adv):
-    s = adv["main"]
-    last = res["last"]
-    diag = last.diag
-    items = []
-    n_pass = sum(diag.counts.values()) if getattr(diag, "counts", None) else 0
-    items.append(("✔", f"Baseado nas tuas voltas: {diag.laps_used} voltas, {n_pass} passagens em curva medidas.",
-                  "Mede-se o volante que dás contra o que o carro realmente roda, em cada curva."))
-    if s is not None and s.targets:
-        t0 = s.targets[0]
-        if t0.driver_share < 0.5:
-            testes = [ev for ev in res["history"] if ev.get("behaviour")]
-            if len(testes) >= 2 and not any(x["better"] for ev in testes for x in ev["behaviour"]):
-                items.append(("!", "Pode não ser só o setup.", f"Nenhum dos {len(testes)} testes feitos mudou este comportamento de forma que se consiga medir. Parte pode vir da condução ou ser normal neste carro."))
-            else:
-                items.append(("✔", "Parece ser o carro.", "Acontece também nas tuas passagens mais limpas."))
-    if s is not None:
-        notes = {c[3] for x in (s, *adv["together"]) for c in x.changes}
-        if notes <= {"manual"}:
-            items.append(("✔", "Valor que o jogo aceita.", f"Passo e limites tirados do manual oficial do carro. {s.remedy.src}."))
-        elif notes <= {"manual", "aprendido"}:
-            items.append(("✔", "Valor que o jogo aceita.", "Passo visto na tua própria garagem."))
-        elif notes <= {"manual", "aprendido", "provável"}:
-            items.append(("!", "Valor provável: confirma no jogo.", "Passo deduzido dos setups das tuas sessões. Depois do clique, vê se o jogo mostra este valor."))
-        else:
-            items.append(("!", "Passo ainda por confirmar.", "Dá o clique na garagem: o jogo mostra o valor final e a app aprende este passo."))
-    c = last.cond or {}
-    if c:
-        items.append(("✔", f"Condições tidas em conta: {_cond_txt(c).strip(' ·')}.", "Um teste só conta se a pista estiver a ±6 °C e com o mesmo piso (seco ou molhado)."))
-    items.append(("↻", "Vai ser verificado.", "Faz 8 voltas limpas com a mudança. A app compara e diz se fica ou se voltas atrás."))
-    rows = "".join(f"<li><span class='ic {'warn' if ic == '!' else 'ok'}'>{ic}</span><div>{_e(a)}<div class='small'>{_e(b)}</div></div></li>" for ic, a, b in items)
-    return f"<div class='sec'>Porque podes confiar nisto</div><div class='card'><ul class='trust'>{rows}</ul></div>"
+EQUILIBRIO = ("wing", "front_flap", "ride_height", "arb", "spring", "diff_preload", "diff_faces", "toe", "toe_front")
 
 
-def _carmap(diag):
-    h = ["<div class='carmap'><div></div>"] + [f"<div class='h'>{t}</div>" for t in ("Entrada", "Meio", "Saída")]
-    for cl, lab in (("lenta", "Lentas"), ("media", "Médias"), ("rapida", "Rápidas")):
-        h.append(f"<div class='h' style='align-self:center'>{lab}</div>")
+def _acrescenta(res, itens) -> tuple[list, str]:
+    """(mudanças que as voltas já provaram e se juntam às da folha, o que tem de esperar e porquê).
+
+    Primeiro a asa e as molas, depois as barras: com a folha a mexer no equilíbrio, o que se mediu com o setup
+    antigo deixa de valer e a mudança espera pela medida nova."""
+    adv, last = res.get("advice") or {}, res.get("last")
+    sugg = [s for s in [adv.get("main"), *(adv.get("together") or [])] if s is not None and s.targets]
+    ja = {canon(pid) for m in itens for pid in m["pids"]}
+    sugg = [s for s in sugg if s.remedy.base not in ULTIMOS and not any(canon(p.pid) in ja for p, *_ in s.changes)]
+    if not sugg or last is None:
+        return [], ""
+    if any(_partes(pid)[0] in EQUILIBRIO for m in itens for pid in m["pids"]):
+        nomes = _lista(dict.fromkeys(_nome([p.pid for p, *_ in s.changes], params=res["params"]).lower() for s in sugg))
+        return [], f"As tuas voltas também apontam para mexer em {nomes}. Fica para depois: as mudanças acima mexem no mesmo equilíbrio e a app volta a medir."
+    out = []
+    for s in sugg:
+        t = s.targets[0]
+        out += _da_sugestao(s, res, f"{_sintoma(t.kind, t.phase, t.cls)} ({last.diag.onde(t.corners)}), {_freq(t.consistency)}. {_maiuscula(s.remedy.why)}.")
+    return out, ""
+
+
+def _titulo(itens) -> str:
+    return "Muda uma coisa na garagem" if len(itens) == 1 else f"Muda {len(itens)} coisas na garagem"
+
+
+def _valor(de, para) -> str:
+    de, para = _v(de), _v(para)
+    n = len(de) + len(para)
+    txt = " txt" if n > 18 else " medio" if n > 6 else ""
+    return f"<div class='valor{txt}'><s>{_e(de)}</s>{SETA}<span>{_e(para) if para else 'vê no jogo'}</span></div>"
+
+
+def _mudanca(i, m, res, so: bool = False) -> str:
+    """so: é a única mudança, por isso ocupa o ecrã todo e o porquê fica logo à vista."""
+    onde = _onde(m["pids"], res["params"]) if m["pids"] else ""
+    h = [f"<li class='mud'>{'' if so else f'<span class="num">{i}</span>'}<h2>{_e(m['nome'])}</h2>{_valor(m['de'], m['para'])}<div class='corpo-m'>"]
+    if onde:
+        h.append(f"<p class='onde'>{_e(onde)}{', ' + _cliques(m['n']) if m['n'] else ''}</p>")
+    if m["porque"] and so:
+        h.append(f"<p>{_e(m['porque'])}</p>")
+    if m["serve"]:
+        h.append(f"<p class='{'calmo' if so else ''}'>{_e(m['serve'])}</p>")
+    if m["aviso"]:
+        h.append(f"<p class='avisa'>{_e(m['aviso'])}</p>")
+    det = [f"<p>{_e(m['porque'])}</p>"] if m["porque"] and not so else []
+    if m["bom"]:
+        det.append(f"<p><b>O que ganhas:</b> {_e(' '.join(m['bom']))}</p>")
+    if m["troca"]:
+        det.append(f"<p><b>Em troca:</b> {_e(' '.join(m['troca']))}</p>")
+    if det:
+        h.append(f"<details><summary>{'O que ganhas e o que perdes' if so else 'Porquê'}</summary>{''.join(det)}</details>")
+    return "".join(h) + "</div></li>"
+
+
+def _resultado(ev) -> tuple[str, str]:
+    v = ev["verdict"]
+    if v == "melhorou":
+        return "bom", "Resultou"
+    if ev.get("revert"):
+        return "mau", "Não resultou"
+    if "melhor no comportamento" in v:
+        return "bom", "Mesmo tempo, carro mais equilibrado"
+    return "", "Sem conclusão"
+
+
+def _juntas(changes) -> list[tuple[list, str, str]]:
+    """Mudanças entre dois stints, uma linha por eixo e sem as alturas que o jogo arrasta com as outras."""
+    vistas: dict = {}
+    for pid, a, b in changes:
+        vistas.setdefault(canon(pid), []).append((pid, a, b))
+    todas = [([x[0] for x in g], g[0][1], g[0][2]) for g in vistas.values()]
+    proprias = [t for t in todas if _partes(t[0][0])[0] not in ARRASTADOS]
+    return proprias or todas
+
+
+def _ultimo(res) -> str:
+    if not res["history"]:
+        return ""
+    ev = res["history"][-1]
+    cls, txt = _resultado(ev)
+    if not cls:
+        return ""
+    varias = len(_juntas(ev["changes"])) > 1
+    if ev.get("revert"):
+        volta = _lista(f"{_nome(p, params=res['params'])} em {_v(a)}" for p, a, _ in _juntas(ev["changes"]))
+        txt = f"{'As últimas mudanças, em conjunto, não resultaram' if varias else 'A última mudança não resultou'}. Volta a pôr {volta}."
+        ic = "M2 2l14 14M16 2L2 16"
+    else:
+        txt = f"{'As últimas mudanças, em conjunto, resultaram' if varias else 'A última mudança resultou'}: {_n(abs(ev.get('delta') or 0), 2)} s mais rápido por volta." if ev["verdict"] == "melhorou" else "A última mudança deixou o carro mais equilibrado, com o mesmo tempo."
+        ic = "M2 9l5 6L16 3"
+    return (f"<div class='ultimo {cls}'><svg viewBox='0 0 18 18' aria-hidden='true'><path d='{ic}' fill='none' stroke='currentColor' stroke-width='3'/></svg>"
+            f"<p>{_e(txt)} <button data-ir='testes'>Ver testes</button></p></div>")
+
+
+def _pg_agora(res, ag) -> str:
+    acesas = {i: [p for pid in m["pids"] for p in desenho.pecas_de(pid)] for i, m in enumerate(ag["itens"], 1)}
+    so = len(ag["itens"]) == 1
+    carro = desenho.desenha(res["car"], acesas, "O carro visto de cima, com as peças a mudar acesas", asa="wing" in res["params"])
+    h = [f"<div class='agora{' uma' if so else ''}'><div>{_ultimo(res)}"]
+    if not so:
+        h.append(f"<h1>{_e(ag['titulo'])}</h1><p class='intro'>{_e(ag['frase'])}</p>")
+    avisos = [a["txt"] for a in (res.get("arranque") or {}).get("avisos", [])]
+    if avisos:
+        h.append("<ul class='avisos'>" + "".join(f"<li>{_e(t)}</li>" for t in avisos) + "</ul>")
+    if ag["itens"]:
+        h.append("<ol class='mudas'>" + "".join(_mudanca(i, m, res, so) for i, m in enumerate(ag["itens"], 1)) + "</ol>")
+        junto = " Feitas ao mesmo tempo, o resultado vale para o conjunto e não para cada uma." if len(ag["itens"]) > 1 else ""
+        if so and ag["folha"]:
+            h.append(f"<p class='nota'>{_e(ag['frase'])}</p>")
+        h.append(f"<p class='depois'>Aplica na garagem e conduz. A app avalia cada volta e diz aqui se resultou.{junto}</p>")
+        if ag.get("depois"):
+            h.append(f"<p class='nota calmo'>{_e(ag['depois'])}</p>")
+        al = (res.get("completo") or {}).get("alvo") or {}
+        if al.get("depois") and al.get("depois") != ag.get("depois"):
+            h.append(f"<p class='nota calmo'>{_e(al['depois'])}</p>")
+    fugas = getattr(getattr(res.get("last"), "diag", None), "fugas", None)
+    if fugas:
+        h.append(f"<p class='nota calmo'>A traseira fugiu {len(fugas)} {'vez' if len(fugas) == 1 else 'vezes'} neste stint. Primeiro prende-se a traseira, a velocidade vem depois.</p>")
+    falta = list((res.get("completo") or {}).get("nao_sei") or [])
+    aero = (res.get("aero_conjunto") or {}).get("falta")
+    if aero:
+        falta.append(f"Para acertar a asa e as alturas falta saber, neste carro: {_lista(aero)}.")
+    saber = (f"<details class='saber'><summary>O que a app ainda não sabe</summary><ul>{''.join(f'<li>{_e(t)}</li>' for t in falta)}</ul></details>" if falta else "")
+    return "".join(h) + f"{saber}</div>{carro}</div>"
+
+
+# -- folha -----------------------------------------------------------------------
+def _no_carro(res) -> dict:
+    """O setup que está agora no carro (o último lido na garagem), que pode já não ser o do último stint."""
+    return res.get("no_carro") or res["params"]
+
+
+def _pg_folha(res, ag) -> str:
+    params, table = _no_carro(res), res["table"]
+    novo = {pid: m for m in ag["itens"] for pid in m["pids"]}
+    porque = {pid: it["porque"] for it in (res.get("completo") or {}).get("folha", []) for pid in it["pids"]}
+    secs, usados = [], set()
+
+    def linha(pids, e):
+        ps = [params[p] for p in pids if p in params and params[p].value is not None]
+        if not ps:
+            return ""
+        usados.update(p.pid for p in ps)
+        base = _partes(ps[0].pid)[0]
+        nome = JOGO.get(base) or OUTROS.get(ps[0].label, ps[0].label)
+        if base == "pressure":
+            nome += " à frente" if e == "f" else " atrás"
+        ax = " / ".join(dict.fromkeys(_v(p.value.raw) for p in ps))
+        m = next((novo[p.pid] for p in ps if p.pid in novo), None)
+        val = f"<s>{_e(_v(m['de']))}</s><b>{_e(_v(m['para']) or 'vê no jogo')}</b>" if m else f"<b>{_e(ax)}</b>"
+        pq = (m or {}).get("porque") or porque.get(ps[0].pid, "")
+        corpo = "".join(f"<p>{_e(t)}</p>" for t in (_serve(ps[0].pid, table), pq) if t)
+        cls = f" muda {e or _eixo([ps[0].pid])}" if m else ""
+        return f"<details class='lin{cls}' name='folha'><summary><span>{_e(nome)}</span><span>{val}</span></summary>{corpo}</details>"
+
+    for sep, titulo, e, xs in SECCOES:
+        ls = []
+        for x in xs:
+            base, _, eixo = x.partition(":")
+            pids = [f"{base}_{c}" for c in (("lf", "rf") if eixo == "f" else ("lr", "rr"))] if eixo else [x]
+            if eixo and not any(p in params for p in pids):
+                pids = [f"{base}_{eixo}"]
+            ls.append(linha(pids, eixo or e))
+        if any(ls):
+            topo = next((p.path.split(".")[0] for x in xs for p in params.values() if "." in p.path and
+                         (p.pid == x or (":" in x and p.base == x.split(":")[0] and _eixo([p.pid]) == x[-1]))), "")
+            sep = SEPARADOR.get(topo, topo) or sep  # noutros carros o separador tem outro nome
+            secs.append(f"<section class='sec'><h2 class='{e}'><small>{_e(sep)}</small>{_e(titulo)}</h2>{''.join(ls)}</section>")
+    # o que só alguns carros têm (asa dianteira, pushrod, terceira mola...): as duas rodas do eixo numa linha
+    grupos: dict = {}
+    for p in params.values():
+        if (p.adjustable or p.base == "extra") and p.pid not in usados:
+            e = "f" if p.base == "front_flap" or p.loc in ("f", "lf", "rf") else "r" if p.loc else ""
+            grupos.setdefault(e, {}).setdefault(p.label if len(p.loc) == 2 else p.pid, []).append(p.pid)
+    for e, t in (("f", "Mais à frente"), ("r", "Mais atrás"), ("", "Outros ajustes")):
+        if e in grupos:
+            secs.append(f"<section class='sec'><h2 class='{e}'>{t}</h2>{''.join(linha(pids, e) for pids in grupos[e].values())}</section>")
+    n = len(ag["itens"])
+    frase = (f"{'A linha pintada é a que muda' if n == 1 else f'As {n} linhas pintadas são as que mudam'}. O resto já está como deve ficar. " if n else
+             "Está tudo como deve ficar. " if ag.get("pronto") else
+             "Por agora fica assim: ainda não há prova nas tuas voltas para mudar mais nada. " if res.get("last") is not None else
+             "É o que tens agora no carro. Depois das primeiras voltas a app marca aqui o que deve mudar. ")
+    if not secs:
+        return "<div class='vazio'><h2>Ainda não há folha</h2><p>Abre a garagem no iRacing com este carro para a app ler o setup.</p></div>"
+    return (f"<div class='cab'><h1>Folha de setup</h1><p>{frase}Está pela ordem da garagem do jogo. Carrega numa linha para ver para que serve.</p></div>"
+            f"{_objetivo(res, ag)}<div class='papel folha'>{''.join(secs)}</div>")
+
+
+def _objetivo(res, ag) -> str:
+    """O que o objetivo (qualificação, corrida, endurance) quer dizer, com o que é medido separado do que é teoria."""
+    o = (res.get("completo") or {}).get("objetivo")
+    if not o:
+        return ""
+    if not o["linhas"]:
+        return ""
+    rot = {"medido": "Medido nas tuas voltas", "nao_sei": "Ainda não sei", "teoria": "Só teoria, não muda a folha"}
+    linhas = list(o["linhas"])
+    if ag.get("pronto") and o["tipo"] != "qualificacao" and not o["evoluiu"]:  # só no fim, nunca antes de o setup estar pronto
+        linhas.insert(-1, ("nao_sei", "O setup está pronto. Quando quiseres confirmá-lo, faz uma saída longa, como na corrida: a app vê se o carro muda do princípio para o fim."))
+    fuel = res["params"].get("fuel")
+    teste = f"<p class='calmo'>Enquanto testas o setup, deixa os {_e(_v(fuel.value.raw))} que tens: só assim os tempos se comparam.</p>" if fuel is not None and fuel.value else ""
+    return (f"<section class='obj'><h2>{_e(o['nome'])}</h2><dl>" + "".join(f"<div><dt class='{k}'>{rot[k]}</dt><dd>{''.join(f'<p>{_e(t)}</p>' for q, t in linhas if q == k)}</dd></div>" for k in rot if any(q == k for q, _ in linhas)) + f"</dl>{teste}</section>")
+
+
+# -- afinar ------------------------------------------------------------------------
+def _tipo(se: str) -> str:
+    t = se.lower()
+    return ("corretor" if "corretor" in t else "frente" if "de frente" in t else "tracao" if "acelerar" in t else "traseira" if "traseira" in t else "")
+
+
+def _pg_afinar(res, ag) -> str:
+    gs = (res.get("completo") or {}).get("afinacao") or []
+    if not gs:
+        return ("<div class='vazio'><h2>Ainda não há sugestões para afinar</h2><p>Este carro tem poucos ajustes que a app conheça. "
+                "Muda um clique em cada ajuste na garagem e carrega em Aplicar: a app aprende os valores que o jogo aceita.</p></div>")
+    sint = getattr(getattr(res.get("last"), "diag", None), "symptoms", None) or []
+    viu = {"traseira": any(s.kind == "OS" and s.cls == "rapida" for s in sint), "frente": any(s.kind == "US" and s.phase == "meio" for s in sint),
+           "tracao": any(s.kind == "OS" and s.phase == "saida" for s in sint)}
+    tipos = [_tipo(g["se"]) for g in gs]
+    medido = [bool(g.get("medido") or viu.get(t)) for g, t in zip(gs, tipos)]
+    ativo = next((i for i, m in enumerate(medido) if m), 0)  # os amortecedores vêm no fim da lista: são o último passo
+    bot, pan = [], []
+    for i, (g, t) in enumerate(zip(gs, tipos)):
+        m = re.match(r"(.*?)\s*\((.*)\)$", g["se"])
+        se, onde = m.groups() if m else (g["se"], "")
+        onde = "" if onde.startswith("curvas") or onde == "chicanes" else onde
+        nota = "<small class='medido'>A app mediu isto nas tuas voltas</small>" if medido[i] else ""
+        bot.append(f"<button role='tab' data-abre='a{i}' aria-selected='{'true' if i == ativo else 'false'}'>{desenho.sintoma(t)}"
+                   f"<span>{_e(se)}{f'<small>{_e(onde)}</small>' if onde else ''}{nota}</span></button>")
+        its = []
+        vistos = set()
+        for x in g["faz"]:
+            pid = x.get("pid", "")
+            if pid and canon(pid) in vistos:  # as duas rodas do eixo mudam por igual: uma linha chega
+                continue
+            vistos.add(canon(pid))
+            k = len(its) + 1
+            para = "mais intervenção" if pid == "tc" and not _sentido_certo(pid, res["table"]) else x["para"]
+            its.append(f"<li class='mud'><span class='num {_eixo([pid]) if pid else ''}'>{k}</span><h2>{_e(_nome([pid], params=res['params']) if pid else x['nome'])}</h2>{_valor(x['de'], para)}"
+                       f"<div class='corpo-m'>" + (f"<p class='onde'>{_e(_onde([pid], res['params']))}</p>" if pid else "") + "</div></li>")
+        pq = re.sub(r"\s*\(manual[^)]*\)", "", g["porque"])
+        pan.append(f"<div class='papel' data-painel='a{i}'{'' if i == ativo else ' hidden'}><h1>{'Muda isto' if len(its) == 1 else f'Muda estas {len(its)} coisas'}</h1>"
+                   f"<ol class='mudas'>{''.join(its)}</ol><p class='depois'>{_e(pq)}</p></div>")
+    antes = "Primeiro faz o que está em O que mudar e conduz. " if ag["itens"] else ""
+    return (f"<div class='cab'><h1>O que sentes em pista?</h1><p>{antes}Escolhe o que mais te incomoda e muda só isso.</p></div>"
+            f"<div class='afinar' data-grupo><div class='sints' role='tablist'>{''.join(bot)}</div><div>{''.join(pan)}</div></div>")
+
+
+# -- o carro -------------------------------------------------------------------------
+def _estado(v, osr) -> tuple[str, str, float]:
+    """(classe, texto, força 0-1) do equilíbrio numa zona."""
+    if _ok(osr) and osr >= THR["os_event_rate"]:
+        return "r", "traseira foge", min(1.0, 0.4 + osr)
+    if not _ok(v):
+        return "", "sem dados", 0.0
+    if abs(v) <= THR["resid"]:
+        return "ok", "equilibrado", 0.0
+    return ("f", "sai de frente", min(1.0, v / 2.5)) if v > 0 else ("r", "traseira foge", min(1.0, -v / 2.5))
+
+
+def _mapa(res) -> str:
+    diag = res["last"].diag
+    boas = [l for l in res["last"].laps if l.meta.get("valid", True) and "x" in l.data and "z" in l.data]
+    if not boas or not diag.corners:
+        return ""
+    l = min(boas, key=lambda q: q.lap_time)
+    d, L = l.data["dist"], l.meta.get("track_length") or float(l.data["dist"][-1])
+    g = np.arange(0, L, 12.0)
+    x, z = np.interp(g, d, l.data["x"]), np.interp(g, d, l.data["z"])
+    if np.ptp(z) > np.ptp(x):  # deitado, para caber
+        x, z = z, -x
+    W, pad = 600, 70
+    sc = (W - 2 * pad) / max(np.ptp(x), 1)
+    H = np.ptp(z) * sc + 2 * pad
+    X, Z = pad + (x - x.min()) * sc, pad + (z.max() - z) * sc
+    linha = lambda a, b: " ".join(f"{X[i % len(X)]:.1f},{Z[i % len(X)]:.1f}" for i in range(int(a // 12), int(b // 12) + 1))  # noqa: E731
+    h = [f"<svg viewBox='0 0 {W} {H:.0f}' class='mapa' role='img' aria-label='Mapa da pista com o equilíbrio em cada curva'>",
+         f"<polygon class='asf' points='{linha(0, L - 12)}'/>"]
+    cx, cz, ditos = X.mean(), Z.mean(), set()
+    txt = []
+    for c in diag.corners:
+        for ph, a, b in (("entrada", -100, -34), ("saida", 34, 100), ("meio", -34, 34)):
+            cls, nome, f = _estado(c.get(ph), c.get("os_" + ph))
+            if cls:
+                h.append(f"<polyline class='tro {cls}' style='stroke-opacity:{0.45 + 0.55 * f if cls != 'ok' else 1:.2f}' points='{linha(c['apex_m'] + a, c['apex_m'] + b)}'/>")
+        nome = diag.nomes.get(c["n"]) or f"Curva {c['n']}"
+        if nome in ditos:
+            continue
+        ditos.add(nome)
+        i = int(c["apex_m"] // 12) % len(X)
+        # para o lado de fora da pista que tiver mais espaço livre
+        tx0, tz0 = X[(i + 2) % len(X)] - X[i - 2], Z[(i + 2) % len(X)] - Z[i - 2]
+        k = math.hypot(tx0, tz0) or 1
+        lados = [(-tz0 / k * q, tx0 / k * q) for q in (1, -1)]
+        livre = lambda v: float(np.min(np.hypot(X - X[i] - v[0] * 46, Z - Z[i] - v[1] * 46)))  # noqa: E731
+        dx, dz = max(lados, key=lambda v: (round(livre(v) / 12), v[0] * (X[i] - cx) + v[1] * (Z[i] - cz)))
+        r = 1.0
+        tx, ty = X[i] + dx * 16, Z[i] + dz * 22 + 5
+        anc = "middle" if abs(dx / r) < 0.45 else "start" if dx > 0 else "end"
+        larg = len(nome) * 7.6
+        tx = min(tx, W - 4 - larg) if anc == "start" else max(tx, larg + 4) if anc == "end" else min(max(tx, larg / 2 + 4), W - larg / 2 - 4)
+        txt.append(f"<text x='{tx:.0f}' y='{ty:.0f}' text-anchor='{anc}'>{_e(nome)}</text>")
+    return "".join(h + txt) + "</svg>"
+
+
+def _equilibrio(res) -> str:
+    diag = res["last"].diag
+    nomes = {}
+    for c in diag.corners:
+        v = c.get("apex_kmh")
+        cl = "lenta" if v < 120 else "media" if v < 170 else "rapida"
+        nomes.setdefault(cl, []).append(diag.nomes.get(c["n"]) or f"curva {c['n']}")
+    linhas, piores = [], []
+    for cl, t in (("lenta", "Lentas"), ("media", "Médias"), ("rapida", "Rápidas")):
+        cels = ""
         for ph in PHASES:
-            v = diag.balance.get((ph, cl))
-            osr = diag.os_rate.get((ph, cl))
-            if v is None or not math.isfinite(v):
-                h.append("<div class='c' style='opacity:.5'>sem dados</div>")
-            elif (osr and math.isfinite(osr) and osr >= THR["os_event_rate"]) or v < -THR["resid"]:
-                h.append("<div class='c os'>traseira foge</div>")
-            elif v > THR["resid"]:
-                h.append("<div class='c us'>sai de frente</div>")
-            else:
-                h.append("<div class='c'>OK</div>")
-    h.append("</div>")
-    return ("<div class='sec'>Como o carro está agora</div><div class='card'>" + "".join(h) +
-            "<div class='small muted' style='margin-top:8px'>Curvas lentas abaixo de 120 km/h, rápidas acima de 170 km/h. Qualquer carro sai um pouco de frente no limite; quanto é normal neste carro ainda não está afinado.</div></div>")
+            cls, txt, f = _estado(diag.balance.get((ph, cl)), diag.os_rate.get((ph, cl)))
+            cels += f"<td><span class='eq {cls}'>{txt}</span>" + (f"<svg width='76' height='6' aria-hidden='true' style='display:block;margin-top:4px'><rect width='76' height='6' rx='3' fill='#3a3846'/>"
+                    f"<rect width='{8 + 68 * f:.0f}' height='6' rx='3' fill='var(--{'frente' if cls == 'f' else 'tras'})'/></svg>" if cls in ("f", "r") else "") + "</td>"
+            if cls in ("f", "r"):
+                piores.append((f, cls, ph, cl))
+        linhas.append(f"<tr><td><b>{t}</b><small>{_e(_lista(nomes.get(cl, [])[:4]))}</small></td>{cels}</tr>")
+    if piores:
+        _, cls, ph, cl = max(piores)
+        tit = f"{'A traseira foge' if cls == 'r' else 'O carro sai de frente'}, sobretudo { {'entrada': 'na entrada', 'meio': 'no meio', 'saida': 'na saída'}[ph]} {CL_TXT[cl]}"
+    else:
+        tit = "O carro está equilibrado"
+    mapa = _mapa(res)
+    tab = (f"<div class='rolar'><table><tr><th>Curvas</th><th>Entrada</th><th>Meio</th><th>Saída</th></tr>{''.join(linhas)}</table></div>"
+           "<div class='legenda'><span><i style='background:var(--frente)'></i>sai de frente</span><span><i style='background:var(--tras)'></i>traseira foge</span>"
+           "<span>Lentas até 120 km/h, rápidas acima de 170</span></div>")
+    return f"<div class='cab'><h1>{tit}</h1></div>" + (f"<div class='dois'><div>{mapa}</div><div>{tab}</div></div>" if mapa else tab) + _aderencia(res)
 
 
-def _straight_name(row, diag):
+def _aderencia(res) -> str:
+    """Quanto da aderência se usa a meio de cada curva e de quem é a margem (setup/aderencia.py)."""
+    ad = res.get("aderencia")
+    if not ad:
+        return ""
+    if ad["falta"]:
+        return f"<section class='ader'><h2>Aderência em cada curva: ainda não sei</h2><p class='calmo'>{_e(ad['falta'])}</p></section>"
+    diag = res["last"].diag
+    nomes = [diag.nomes.get(c["n"]) or f"Curva {c['n']}" for c in ad["curvas"]]
+    for i, n in enumerate(list(nomes)):  # numa chicane as duas curvas têm o mesmo nome
+        if nomes.count(n) > 1:
+            iguais = [k for k, x in enumerate(nomes) if x == n]
+            for q, k in enumerate(iguais, 1):
+                nomes[k] = f"{n}, {q}.ª curva"
+    foge = {"frente": ("f", "o carro sai de frente"), "traseira": ("r", "a traseira foge")}
+
+    def linha(c, nome):
+        cls, mal = foge.get(c["eq"], ("", ""))
+        txt = {"conducao": "Condução: " + (c["causa"] or "ainda tens margem"), "setup": f"Setup: {mal}", "limite": "Já no teu máximo",
+               "nao_sei": f"Não sei: {c['causa']}"}[c["tipo"]]
+        return (f"<tr><td><b>{_e(nome)}</b><small>{c['kmh']:.0f} km/h</small></td><td class='usa'><i><u style='width:{100 * c['usa']:.0f}%'></u></i>"
+                f"<span>{100 * c['usa']:.0f}%</span></td><td class='{cls if c['tipo'] == 'setup' else ''}'>{_e(txt)}</td></tr>")
+
+    pares = sorted(((c, n) for c, n in zip(ad["curvas"], nomes) if c["usa"] is not None), key=lambda x: x[0]["usa"])
+    if not pares:
+        return ""
+    ordem = [x for x in pares if x[0]["tipo"] in ("conducao", "setup")] + [x for x in pares if x[0]["tipo"] not in ("conducao", "setup")]
+    n_c, n_s = (sum(c["tipo"] == t for c, _ in pares) for t in ("conducao", "setup"))
+    em = lambda n: f"{n} curva{'s' if n > 1 else ''}"  # noqa: E731
+    tit = (f"Podes ganhar em {em(n_c)} com a condução e em {em(n_s)} com o setup" if n_c and n_s else f"Podes ganhar em {em(n_c)} com a condução" if n_c else
+           f"O setup está a prender-te em {em(n_s)}" if n_s else "Já usas quase toda a aderência que mostraste" if all(c["tipo"] == "limite" for c, _ in pares) else "Ainda não dá para dizer de quem é a margem")
+    tab = lambda xs: f"<div class='rolar'><table>{''.join(linha(*x) for x in xs)}</table></div>"  # noqa: E731
+    resto = [("A fundo, não precisam de mais", "fundo"), ("Ainda não sei", "nao_sei")]
+    notas = [f"{t}: {_lista([n if k == 'fundo' else f'{n} ({c['causa']})' for c, n in zip(ad['curvas'], nomes) if c['tipo'] == k and c['usa'] is None])}." for t, k in resto
+             if any(c["tipo"] == k and c["usa"] is None for c in ad["curvas"])]
+    return (f"<section class='ader'><h2>{tit}</h2><p class='calmo'>Aderência usada a meio da curva. 100% é o máximo que já tiraste deste carro com este setup, não o limite do pneu.</p>"
+            f"{tab(ordem[:8])}{f'<details class="saber"><summary>Ver as outras curvas</summary>{tab(ordem[8:])}</details>' if ordem[8:] else ''}"
+            f"{''.join(f'<p class="nota calmo">{_e(t)}</p>' for t in notas)}</section>")
+
+
+def _cor_temp(v, lo, hi) -> str:
+    f = (v - lo) / max(hi - lo, 1)
+    a, b, c = (150, 212, 240), (250, 226, 150), (255, 128, 96)
+    p, q, k = (a, b, f * 2) if f < 0.5 else (b, c, f * 2 - 1)
+    return "#" + "".join(f"{round(x + (y - x) * k):02x}" for x, y in zip(p, q))
+
+
+def _pneus(res) -> str:
+    ty = (res.get("advice") or {}).get("tyres") or {}
+    rows = {r["c"]: r for r in ty.get("rows", [])}
+    if not ty.get("available") or not rows:
+        return ("<div class='vazio'><h2>Ainda não há temperaturas dos pneus</h2>"
+                "<p>O iRacing só as mostra quando entras nas boxes. Aparecem aqui da próxima vez que lá fores.</p></div>")
+    temps = [r[k] for r in rows.values() for k in ("inner", "mid", "outer")]
+    lo, hi = min(temps), max(temps)
+    h = ["<svg viewBox='0 0 520 470' class='pneus' role='img' aria-label='Temperaturas e pressões dos quatro pneus'>",
+         "<path d='M206 30H314L326 120V340L314 430H206L194 340V120Z' fill='#2a2933'/>"
+         "<text class='c' x='260' y='22' text-anchor='middle'>frente</text>"]
+    for c, (x, y) in {"lf": (40, 34), "rf": (330, 34), "lr": (40, 254), "rr": (330, 254)}.items():
+        r = rows.get(c)
+        if r is None:
+            continue
+        ks = ("outer", "mid", "inner") if c in ("lf", "lr") else ("inner", "mid", "outer")
+        for i, k in enumerate(ks):
+            h.append(f"<path d='{_faixa(x + i * 50, y, i)}' fill='{_cor_temp(r[k], lo, hi)}'/><text class='t' x='{x + i * 50 + 25}' y='{y + 82}' text-anchor='middle'>{r[k]:.0f}°</text>")
+        for i, k in enumerate(ks):
+            if k != "mid":
+                h.append(f"<text class='c' x='{x + i * 50 + 25}' y='{y + 170}' text-anchor='middle'>{'dentro' if k == 'inner' else 'fora'}</text>")
+        h.append(f"<text x='{x + 75}' y='{y + 192}' text-anchor='middle'>{_e(r['hot'])} a quente</text>")
+    h.append("</svg>")
+    folha = {pid: it for it in (res.get("completo") or {}).get("folha", []) for pid in it["pids"]}
+    conc = []
+    for tit, pid, cs in (("Camber à frente", "camber_lf", ("lf", "rf")), ("Camber atrás", "camber_lr", ("lr", "rr")), ("Pressão", "pressure_lf", ())):
+        it = folha.get(pid)
+        if it is None:
+            continue
+        val = f"passa de {_v(it['atual'])} para {_v(it['proposto'])}" if it["muda"] else f"fica em {_v(it['atual'])}"
+        pq = re.split(r" (?:A quente chegaste|Os dois lados ficam iguais)", it["porque"])[0]  # as pressões a quente já estão no desenho
+        conc.append(f"<div><h2>{tit} {_e(val)}</h2><p>{_e(pq)}</p></div>")
+    difs = [r["spread"] for r in rows.values()]
+    tit = ("Os pneus trabalham demais do lado de dentro" if max(difs) > 10 else "Os pneus trabalham demais do lado de fora" if min(difs) < 0 else "Os pneus estão a trabalhar bem")
+    return (f"<div class='cab'><h1>{tit}</h1><p>O bom é o lado de dentro ficar até 10 °C mais quente do que o de fora.</p></div>"
+            f"<div class='dois'>{''.join(h)}<div class='conc'>{''.join(conc)}</div></div>")
+
+
+def _faixa(x, y, i) -> str:
+    """Um terço do piso do pneu, com o canto de fora arredondado."""
+    if i == 0:
+        return f"M{x + 16} {y}H{x + 48}V{y + 150}H{x + 16}Q{x} {y + 150} {x} {y + 134}V{y + 16}Q{x} {y} {x + 16} {y}Z"
+    if i == 2:
+        return f"M{x + 2} {y}H{x + 34}Q{x + 50} {y} {x + 50} {y + 16}V{y + 134}Q{x + 50} {y + 150} {x + 34} {y + 150}H{x + 2}Z"
+    return f"M{x + 1} {y}H{x + 49}V{y + 150}H{x + 1}Z"
+
+
+ESTADO_ALT = {"muda": "Há alturas a mudar", "fica": "As alturas estão bem", "nao_sei": "Ainda não dá para concluir",
+              "por_medir": "Ainda por medir com este setup"}
+
+
+def _alturas(res) -> str:
+    """Alturas reais em pista. Campos: res['alturas'] (mm; reta, curva, travagem) e res['aero_conjunto']."""
+    a, cj = res.get("alturas") or {}, res.get("aero_conjunto") or {}
+    diag = getattr(res.get("last"), "diag", None)
+    if not a and getattr(diag, "aero", {}).get("available"):
+        a = {"reta": {"frente": diag.aero["front_mm"], "tras": diag.aero["rear_mm"]}}
+    zonas = [(k, t, alvo) for k, t, alvo in (("curva", "Nas curvas rápidas", "max_downforce"), ("reta", "Em reta", "min_drag"), ("travagem", "A travar", "")) if a.get(k)]
+    if not zonas:
+        return ("<div class='vazio'><h2>Ainda não há alturas medidas em pista</h2><p>A altura na garagem não é a que o carro tem a andar, porque o ar empurra-o para baixo. "
+                "Quando houver leitura, vês aqui a altura real à frente e atrás e se está na faixa certa.</p></div>")
+    alvos = res["spec"].get("targets", {})
+    desenhos = []
+    for k, t, alvo in zonas:
+        z, al = a[k], alvos.get(alvo) or {}
+        desenhos.append(_lado(z, al, t))
+    # as alturas em reta e em curva já estão nos desenhos
+    viu = "".join(f"<li>{_e(x)}</li>" for x in cj.get("viu", []) if not x.startswith(("Em reta (", "Nas curvas rápidas, ")))
+    toque = f"<p>A frente vai a menos de 2 mm do chão em {_n(a['toque_pct'], 1)}% do tempo.</p>" if (a.get("toque_pct") or 0) >= 0.5 else ""
+    tit = cj.get("titulo") or ESTADO_ALT.get(cj.get("estado"), "A altura real do carro em pista")
+    return (f"<div class='cab'><h1>{_e(tit)}</h1>{f'<p>{_e(cj.get('porque'))}</p>' if cj.get('porque') else ''}</div>"
+            f"<div class='dois'><div class='conc'>{''.join(desenhos)}</div><div class='conc'>{f'<ul class="lista-m">{viu}</ul>' if viu else ''}{toque}</div></div>")
+
+
+def _lado(z, al, titulo) -> str:
+    """Carro de lado, com a altura à frente e atrás em escala aumentada e a faixa certa por baixo de cada eixo."""
+    k, chao = 1.0, 172
+    yf, yr = chao - z["frente"] * k, chao - z["tras"] * k
+    tol = al.get("tol_mm", 0)
+    vel = f", a {z['kmh']:.0f} km/h" if z.get("kmh") else ""
+    h = [f"<svg viewBox='0 0 560 236' class='lado' role='img' aria-label='{_e(titulo)}: frente {_n(z['frente'], 0)} mm, trás {_n(z['tras'], 0)} mm'>",
+         f"<text x='0' y='18'>{_e(titulo)}<tspan class='c'>{vel}</tspan></text>"]
+    for x, m in ((92, al.get("front_rh_mm")), (468, al.get("rear_rh_mm"))):
+        if m:
+            h.append(f"<rect x='{x - 46}' y='{chao - (m + tol) * k:.1f}' width='92' height='{max(2 * tol * k, 4):.1f}' fill='var(--bom)' opacity='.75'/>")
+    h.append(f"<path d='M40 {yf:.1f}L520 {yr:.1f}L522 {yr - 40:.1f}Q470 {yr - 52:.1f} 420 {yr - 56:.1f}Q340 {yr - 92:.1f} 262 {(yf + yr) / 2 - 92:.1f}Q214 {yf - 78:.1f} 176 {yf - 50:.1f}Q90 {yf - 44:.1f} 44 {yf - 20:.1f}Z' fill='#35333f' stroke='#75717f' stroke-width='2'/>"
+             f"<path d='M196 {yf - 54:.1f}Q226 {yf - 78:.1f} 262 {(yf + yr) / 2 - 82:.1f}Q320 {yr - 82:.1f} 372 {yr - 60:.1f}Z' fill='#1d1c24'/>"
+             f"<path d='M486 {yr - 46:.1f}V{yr - 78:.1f}M462 {yr - 80:.1f}H526' stroke='#75717f' stroke-width='6'/>"
+             f"<path d='M0 {chao}H560' stroke='var(--calmo)' stroke-width='2'/>")
+    for x, y, v, m, e in ((92, yf, z["frente"], al.get("front_rh_mm"), "frente"), (468, yr, z["tras"], al.get("rear_rh_mm"), "tras")):
+        ok = m and abs(v - m) <= tol
+        h.append(f"<path d='M{x} {y:.1f}V{chao}' stroke='var(--{e})' stroke-width='5'/><text x='{x}' y='200' text-anchor='middle' style='fill:var(--{e})'>{_n(v, 0, ' mm')}</text>")
+        if m:
+            h.append(f"<text class='c' x='{x}' y='222' text-anchor='middle'>{'na faixa certa' if ok else f'certo: {m - tol:.0f} a {m + tol:.0f} mm'}</text>")
+    if z.get("equilibrio_pct"):
+        h.append(f"<text class='c' x='280' y='200' text-anchor='middle'>{_n(z['equilibrio_pct'], 1)}% do apoio à frente</text>")
+    return "".join(h) + "</svg>"
+
+
+AMORT = {("frente", "comp_rapida"): "A frente a subir o corretor", ("frente", "ext_rapida"): "A frente a descer do corretor",
+         ("tras", "comp_rapida"): "A traseira a subir o corretor", ("tras", "ext_rapida"): "A traseira a descer do corretor",
+         ("frente", "comp_lenta"): "A frente a mergulhar", ("tras", "ext_lenta"): "A traseira a levantar"}
+
+
+def _amortecedores(res) -> str:
+    """Duros ou macios demais, medido na telemetria (setup/amortecedores.py)."""
+    am = (res.get("completo") or {}).get("amortecedores") or {}
+    if not am.get("linhas"):
+        return (f"<div class='vazio'><h2>{_e(am.get('titulo') or 'Ainda não medi os amortecedores')}</h2>"
+                f"<p>{_e(am.get('porque') or 'Faz algumas voltas com a telemetria ligada (Alt+L) e sai do carro.')}</p></div>")
+    blocos = []
+    for sit, tit in (("corretores", "Nos corretores"), ("travagem", "A travar")):
+        ls = "".join(f"<tr><td>{AMORT[(x['eixo'], x['nome'])]}</td><td class='n {'res' if x['fora'] else ''}'>"
+                     f"{ {'duro': 'dura demais', 'macio': 'macia demais', 'bem': 'bem', 'nao_sei': 'ainda não sei'}[x['estado']]}</td></tr>"
+                     for x in am["linhas"] if x["situacao"] == sit)
+        blocos.append(f"<div><h2>{tit}</h2><table>{ls}</table></div>")
+    fim = " A mudança a fazer está no ecrã Afinar." if am["mudar"] else ""
+    return (f"<div class='cab'><h1>{_e(am['titulo'])}</h1><p>{_e(am['porque'])}{fim}</p></div><div class='dois'>{''.join(blocos)}</div>")
+
+
+def _nome_reta(row, diag):
     corner, _ = _corner_before(row["start_m"], diag)
-    return f"Reta depois de: {diag.onde([corner])}" if corner else f"Reta aos {row['start_m']:.0f} m"
+    return f"Reta depois de {diag.onde([corner])}" if corner else f"Reta aos {row['start_m']:.0f} m"
 
 
-def _vs_others(res):
-    cmp = res.get("straight") or {}
-    diag = res["last"].diag
-    if not cmp.get("available"):
-        return ("<div class='sec'>Face aos outros</div><div class='card muted'>Sem outros carros para comparar neste stint. "
-                "Grava numa sessão com carros da tua classe (treino aberto, qualificação ou corrida).</div>")
-    rows = cmp["rows"]
-    bad = sorted([r for r in rows if r["verdict"] != "igual ou melhor"], key=lambda r: r["gap_end"])
-    ok = len(rows) - len(bad)
-    who = "outros " + ("carros iguais ao teu" if cmp["pool"] == "mesmo carro" else "carros da tua classe")
-    h = [f"<div class='sec'>Face aos outros · velocidade nas retas</div><div class='card'>"]
-    if not bad:
-        h.append(f"<div class='ok'><b>✔ Em todas as {len(rows)} retas chegas tão rápido como os {who}.</b></div>")
-    for r in bad[:3]:
-        top = max(r["ref_end"], r["my_end"])
-        lo = min(r["ref_end"], r["my_end"]) * 0.85
-        wm = (r["my_end"] - lo) / (top - lo) * 100
-        wr = (r["ref_end"] - lo) / (top - lo) * 100
-        if r["cause"] == "carro":
-            cause = "<span class='bad'>é o setup</span>"
-        elif r["cause"] == "condução":
-            cause = "<span class='warn'>é a saída da curva</span>"
-        else:
-            cause = "<span class='bad'>setup e saída da curva</span>"
-        h.append(f"<div class='vs-row'><div class='t'><span>{_e(_straight_name(r, diag))}: {cause}</span><b class='bad'>{_n(r['gap_end'], 0, ' km/h')}</b></div>"
-                 f"<div class='bars'><span>Tu</span><div class='b me' style='width:{wm:.0f}%'></div><span class='n'>{r['my_end']:.0f} km/h</span>"
-                 f"<span>Outros</span><div class='b' style='width:{wr:.0f}%'></div><span class='n'>{r['ref_end']:.0f} km/h</span></div></div>")
-    if bad and ok:
-        h.append(f"<div class='vs-row ok small'>✔ Nas outras {ok} retas estás igual aos outros.</div>")
-    h.append(f"<div class='small muted' style='margin-top:6px'>Comparado com os {cmp['n_cars']} {who} nesta sessão, só quando ninguém ia na aspiração.</div></div>")
-    return "".join(h)
-
-
-def _wing_next(res):
-    """Se o carro perde nas retas por arrasto, a mudança a seguir é asa -1 (com valor válido)."""
-    if any(m.get("id") == "asa" for m in (res.get("arranque") or {}).get("mudancas", [])):
-        return None
-    cmp = res.get("straight") or {}
-    if not cmp.get("available"):
-        return None
-    car_loss = [r for r in cmp["rows"] if r["cause"] in ("carro", "carro e condução")]
-    if not car_loss:
-        return None
-    diag = res["last"].diag
-    lim = diag.speed.get("limiter_s_per_lap")
-    params, table = res["params"], res["table"]
-    w = min(car_loss, key=lambda r: r["gain_gap"])
-    where = _straight_name(w, diag).lower()
-    if lim is not None and math.isfinite(lim) and lim > 0.3:
+def _asa_a_seguir(res):
+    """Se o carro perde nas retas por arrasto, o que mudar a seguir (com valor válido)."""
+    rows = [r for r in res["straight"]["rows"] if r["cause"] in ("carro", "carro e condução")]
+    if not rows:
+        return ""
+    params, table, lim = res["params"], res["table"], res["last"].diag.speed.get("limiter_s_per_lap")
+    if _ok(lim) and lim > 0.3:
         gs = params.get("gear_stack")
         tgt = table.target(gs, +1)[0] if gs else None
-        return ("Caixa mais longa" + (f" ({gs.value.raw} → {tgt.text or tgt.raw})" if gs and tgt else ""),
-                f"Bates no limitador {lim:.1f} s por volta e perdes velocidade na {where}. Com a caixa mais longa ganhas velocidade de ponta, mas aceleras um pouco menos.")
+        return (f"Bates no limitador {_n(lim, 1)} s por volta: a caixa é curta. " +
+                (f"A seguir experimenta a relação de caixa {tgt.text or tgt.raw}." if tgt else "A seguir experimenta uma relação de caixa mais longa."))
     wing = params.get("wing")
-    if wing is None:
-        return ("Menos asa (−1 grau)", f"Perdes {abs(w['gain_gap']):.0f} km/h ao longo da {where}: arrasto a mais. Com menos asa ganhas velocidade de ponta, mas tens menos apoio nas curvas rápidas.")
-    val = None
-    for k in (-1, 1):
-        t, _ = table.target(wing, k)
-        if t is not None and t.num is not None and wing.value.num is not None and t.num < wing.value.num:
-            val = t
-    ft = f" ({wing.value.raw} → {val.raw})" if val is not None else f" (agora {wing.value.raw})"
-    return (f"Asa −1 grau{ft}",
-            f"Perdes {abs(w['gain_gap']):.0f} km/h ao longo da {where}: arrasto a mais. Com menos asa ganhas velocidade de ponta, mas tens menos apoio nas curvas rápidas. Para não mudar o equilíbrio, sobe a frente 1,5 mm ou baixa a traseira 5 mm (garagem do iRacing).")
+    vals = [t for t in (table.target(wing, k)[0] for k in (-1, 1)) if t is not None and t.num is not None and wing.value.num is not None and t.num < wing.value.num] if wing else []
+    if not wing:
+        return "O carro tem arrasto a mais. Neste carro não há asa para baixar: vê as alturas."
+    return (f"O carro tem arrasto a mais. A seguir experimenta menos asa ({_v(wing.value.raw)} para {_v(vals[0].raw)})" if vals else
+            f"O carro tem arrasto a mais. A seguir experimenta 1 clique a menos de asa (agora {_v(wing.value.raw)})") + ": ganhas velocidade, mas a traseira fica mais solta nas curvas rápidas."
 
 
-def _plan(res, adv):
-    items = []
-    wn = _wing_next(res)
-    if wn:
-        items.append(wn)
-    for s in adv["alternatives"][: 2 if wn else 3]:
-        items.append((s.title, _efeito_txt(s.remedy, s.targets)))
-    if not items:
-        return ""
-    lis = "".join(f"<li><div><b>{_e(a)}</b><div class='small'>{_e(b)}</div></div></li>" for a, b in items)
-    return ("<div class='sec'>A seguir</div><div class='card'><ul class='next'>" + lis +
-            "</ul><div class='small muted' style='margin-top:6px'>Só depois de a app confirmar o que mudaste agora. A ordem pode mudar com o resultado do teste.</div></div>")
-
-
-def _driving(res, adv):
-    tips = [t["txt"] for t in adv["driver"]][:2]
-    cmp = res.get("straight") or {}
-    diag = res["last"].diag
-    if cmp.get("available") and len(tips) < 2:
-        for r in sorted([r for r in cmp["rows"] if r["cause"] == "condução"], key=lambda r: r["gap_exit"]):
-            corner, sym = _corner_before(r["start_m"], diag)
-            if sym is not None:
-                continue
-            c = f"curva {corner}" + (f" ({diag.nomes[corner]})" if diag.nomes.get(corner) else "") if corner else "curva antes da reta"
-            tips.append(f"Sais da {c} {abs(r['gap_exit']):.0f} km/h mais lento do que os outros e o carro está bem nessa curva. "
-                        "Abre o acelerador mais cedo e usa a pista toda à saída.")
-            if len(tips) >= 2:
-                break
-    if not tips:
-        return ""
-    return ("<div class='sec'>Na condução</div><div class='card'>" +
-            "".join(f"<div class='habit'><span class='warn'>▲</span> {_e(t)}</div>" for t in tips) + "</div>")
-
-
-def _arranque_card(res):
-    """Antes de saíres: mudanças a fazer já, pela referência da pista e pelas condições."""
-    from .arranque import texto_tempo
-
-    pl = res.get("arranque") or {}
-    mud, avisos = pl.get("mudancas", []), pl.get("avisos", [])
-    ref = pl.get("ref")
-    if not mud and not avisos and not ref:
-        return ""
-    h = ["<div class='do' style='margin-bottom:14px;border-color:#6b5520;background:linear-gradient(135deg,#2a230f,#1d1d1d 75%)'>"
-         "<div class='eyebrow' style='color:#fbb315'>Antes de saíres para a pista</div>"]
-    if mud:
-        h.append(f"<h2>Muda já {'isto' if len(mud) == 1 else f'estas {len(mud)} coisas'}</h2>")
-        for m in mud:
-            warn = ""
-            if m.get("nota") in ("por confirmar", "provável"):
-                warn = "<div class='how warn'>O valor final é o que o jogo mostrar: ainda não confirmei o salto deste parâmetro.</div>"
-            h.append(f"<div class='move'><div class='what'><b>{_e(m['titulo'])}</b>"
-                     f"<span class='from-to'>{_e(m['de'])}<i>→</i>{_e(m['para'])}</span></div>"
-                     f"<div class='how'>{_e(m['param'])}</div>{warn}"
-                     f"<p class='feel' style='margin-top:6px'>{_e(m['porque'])} {_e(m.get('depois', ''))}</p></div>")
-        h.append("<p class='feel'>Estas mudanças tratam de coisas diferentes (velocidade de ponta, pneus), por isso podem ir juntas. "
-                 "A app mede o resultado no stint seguinte.</p>")
-    else:
-        h.append("<h2>Nada a mudar antes de saíres</h2>")
-    for a in avisos:
-        h.append(f"<p class='reason'><span class='warn'>▲</span> {_e(a['txt'])}</p>")
-    tt = texto_tempo(pl)
-    if tt:
-        h.append(f"<p class='feel' style='margin-top:10px'>{_e(tt)}</p>")
-    if ref:
-        h.append(f"<p class='feel'>Fonte: {_e(ref.get('fonte', ''))} ({_e(ref.get('data', ''))}).</p>")
-    h.append("</div>")
+def _retas(res) -> str:
+    cmp, diag = res.get("straight") or {}, res["last"].diag
+    if not cmp.get("available"):
+        return ("<div class='vazio'><h2>Ainda não há outros carros para comparar</h2>"
+                "<p>Conduz numa sessão com carros da tua classe e a app compara a tua velocidade com a deles, sem contar as voltas em que vais no vácuo.</p></div>")
+    rows = cmp["rows"]
+    mas = sorted([r for r in rows if r["verdict"] != "igual ou melhor"], key=lambda r: r["gap_end"])
+    quem = "carros iguais ao teu" if cmp["pool"] == "mesmo carro" else "carros da tua classe"
+    seg = _asa_a_seguir(res)
+    tit = "Nas retas és tão rápido como os outros" if not mas else f"Perdes velocidade em {len(mas)} {'reta' if len(mas) == 1 else 'retas'}"
+    h = [f"<div class='cab'><h1>{tit}</h1><p>{_e(seg) + ' ' if seg else ''}Comparado com {cmp['n_cars']} {quem} nesta sessão, sem aspiração.</p></div>"]
+    causa = {"carro": "é o setup", "condução": "é a saída da curva"}
+    for r in (mas or sorted(rows, key=lambda r: -r["ref_end"]))[:4]:
+        topo, lo = max(r["ref_end"], r["my_end"]), min(r["ref_end"], r["my_end"]) * 0.85
+        w = lambda v: (v - lo) / (topo - lo) * 100  # noqa: E731
+        c = f", {causa.get(r['cause'], 'setup e saída da curva')}" if r in mas else ""
+        h.append(f"<div class='reta'><div class='q'><span>{_e(_nome_reta(r, diag) + c)}</span><span>{_n(r['gap_end'], 0, ' km/h')}</span></div>"
+                 f"<div class='b'><span>Tu</span><i class='eu' style='width:{w(r['my_end']):.0f}%'></i><span>{r['my_end']:.0f} km/h</span>"
+                 f"<span>Outros</span><i style='width:{w(r['ref_end']):.0f}%'></i><span>{r['ref_end']:.0f} km/h</span></div></div>")
     return "".join(h)
 
 
-CONF_COR = {"alta": "#3fb950", "média": "#fbb315", "baixa": "#8b949e"}
-
-
-def _completo_card(res):
-    """Setup completo: o que mudar já (tudo de uma vez), a folha inteira e o que fazer depois de 5 voltas."""
-    fc = res.get("completo") or {}
-    if not fc.get("folha"):
+def _de_outro(res, tipos) -> str:
+    """O que a volta de outro piloto acrescenta a este ecrã; vazio se não houver nada que se repita."""
+    diag = res["last"].diag if res.get("last") else None
+    cmp = getattr(diag, "referencia", None)
+    if not cmp or cmp.get("erro"):
         return ""
-
-    def conf(c):
-        return f"<span class='chip' style='color:{CONF_COR.get(c, '#ccc')}'>confiança {_e(c)}</span>"
-
-    mud = fc.get("mudancas", [])
-    h = ["<div class='do' style='margin-bottom:14px'><div class='eyebrow'>Setup completo para hoje</div>"]
-    pf = fc.get("perfil") or {}
-    h.append(f"<h2>{'Muda estas ' + str(len(mud)) + ' coisas de uma vez' if len(mud) > 1 else 'Muda isto' if mud else 'O teu setup já está certo'}</h2>")
-    if pf.get("resumo"):
-        h.append(f"<p class='feel' style='margin-bottom:8px'>{_e(pf['resumo'])}</p>")
-    for it in mud:
-        warn = ("<div class='how warn'>Confirma no jogo: este salto ainda não foi visto na tua garagem.</div>"
-                if it.get("origem") in ("cerca", "por confirmar", "provável") else "")
-        h.append(f"<div class='move'><div class='what'><b>{_e(it['nome'])}</b>"
-                 f"<span class='from-to'>{_e(it['atual'])}<i>→</i>{_e(it['proposto'])}</span></div>{warn}"
-                 f"<p class='feel' style='margin-top:6px'>{_e(it['porque'])}</p>{conf(it['confianca'])}</div>")
-    b = fc.get("base")
-    if b:
-        h.append(f"<p class='feel' style='margin-top:10px'>O resto vem do teu melhor stint aqui: {_lap(b['melhor'])}, "
-                 f"média das voltas rápidas {_lap(b['media_top'])} ({b['n']} voltas limpas). Todos os valores já apareceram no teu jogo ou vêm da tabela de saltos.</p>")
-    h.append("<details class='more' style='margin-top:12px'><summary>Folha inteira (todos os parâmetros)</summary>")
-    tema = None
-    for it in fc["folha"]:
-        if it["tema"] != tema:
-            tema = it["tema"]
-            h.append(f"<div class='sec'>{_e(tema)}</div>")
-        val = (f"{_e(it['atual'])} <i style='font-style:normal;color:var(--quiet)'>→</i> <b>{_e(it['proposto'])}</b>" if it["muda"]
-               else f"<b>{_e(it['atual'])}</b> <span class='feel'>fica</span>")
-        h.append(f"<div class='vs-row'><div class='t'><span>{_e(it['nome'])}</span><span>{val}</span></div>"
-                 f"<div class='feel'>{_e(it['porque'])}</div>{conf(it['confianca'])}</div>")
-    h.append("</details>")
-    if fc.get("afinacao"):
-        h.append("<div class='sec'>Depois de 5 voltas limpas</div><p class='feel'>A app mede e diz qual destes grupos aplicar. "
-                 "Cada grupo muda 2 coisas que puxam para o mesmo lado: uma sessão chega para afinar.</p><ul class='trust'>")
-        for g in fc["afinacao"]:
-            faz = "; ".join(f"{_e(x['nome'])} {_e(x['de'])} → {_e(x['para'])}" for x in g["faz"])
-            h.append(f"<li><span class='ic'>›</span><div><b>{_e(g['se'])}</b><div>{faz}</div><div class='small'>{_e(g['porque'])}</div></div></li>")
-        h.append("</ul>")
-    h.append("</div>")
-    return "".join(h)
+    notas = [f"<b>{_e(s['titulo'])}.</b> {_e(s['texto'])}" for s in sinais_setup(cmp) if s["tipo"] in tipos]
+    if "apoio" in tipos:
+        notas += [f"<b>{_e(_maiuscula(diag.onde(s.corners)))}: é da entrada, não do setup.</b> {_e(_maiuscula(s.driver_cause))}." for s in diag.symptoms if getattr(s, "pela_referencia", False)]
+    return f"<ul class='de-outro'>{''.join(f'<li>{n}</li>' for n in notas)}</ul>" if notas else ""
 
 
-def _simple_section(res, sid, hidden):
-    last, adv = res["last"], res["advice"]
-    laps = sorted(l.lap_time for l in last.laps if l.meta.get("valid", True))
-    chips = [f"Melhor volta {_lap(laps[0] if laps else math.nan)}", f"{len(last.laps)} voltas"]
-    c = last.cond or {}
-    if "track_c" in c:
-        chips.append(f"Pista {c['track_c']:.0f} °C")
-    chips.append("Molhado" if c.get("wet") else "Seco")
-    h = [f"<section class='session' id='{sid}'{' hidden' if hidden else ''}>",
-         f"<div class='s-head'><h1>{_e(res['car'])}</h1><div class='sub'>{_e(res['track'])}</div>"
-         + "".join(f"<span class='chip'>{_e(x)}</span>" for x in chips) + "</div>"]
-    for w in last.diag.warnings:
-        h.append(f"<div class='card small'><span class='warn'>▲</span> {_e(w)}</div>")
-    h.append(_completo_card(res) or _arranque_card(res))
-    h.append(_verdict_box(res, adv))
-    folha_nova = bool((res.get("completo") or {}).get("mudancas"))
-    if folha_nova:
-        # A folha completa muda o carro: as sugestões de uma mudança de cada vez ficam para depois de a testar.
-        h.append("<div class='verdict v-none'><b>O próximo passo vem depois de 5 voltas com esta folha.</b>"
-                 "<div class='small'>A app mede o carro novo e diz qual dos grupos de afinação aplicar.</div></div>")
-    elif any(m.get("id") == "asa" for m in (res.get("arranque") or {}).get("mudancas", [])):
-        # Mudar a asa muda o equilíbrio: afinar o equilíbrio agora seria afinar um carro que já não existe.
-        m = adv.get("main")
-        nxt = f" Se depois a app ainda vir o mesmo problema, a seguinte é: <b>{_e(m.title)}</b>." if m else ""
-        h.append("<div class='verdict v-none'><b>O equilíbrio fica para depois da asa.</b>"
-                 f"<div class='small'>Menos asa muda o comportamento do carro. Faz um stint com as mudanças de cima e a app volta a medir.{nxt}</div></div>")
-    else:
-        h.append(_do_card(res, adv))
-        h.append(_trust(res, adv))
-    h.append(_vs_others(res))
-    h.append(_carmap(last.diag))
-    h.append(_driving(res, adv))
-    if not folha_nova:
-        h.append(_plan(res, adv))
-    h.append("<details class='more'><summary>Ver todos os dados (para quem quer o detalhe)</summary>" + _section(res, sid + "d", False).replace("class='session'", "class='detail'", 1) + "</details>")
-    h.append("</section>")
-    return "".join(h)
+def _garage61(res) -> str:
+    """Ligação à Garage 61, fechada até alguém precisar. Só dentro da app; o token nunca passa pelo relatório."""
+    alvo = f"data-carro='{_e(res['car'])}' data-pista='{_e(res['track'])}'"
+    cmp = getattr(res["last"].diag, "referencia", None) if res.get("last") else None
+    estado = _e(cmp["erro"]) if cmp and cmp.get("erro") else ("A usar uma volta de outro piloto nesta pista." if cmp else "")
+    tira = f"<button data-tira-ref {alvo}>Deixar de usar</button>" if cmp and (cmp.get("info") or {}).get("origem") != "garage61" else ""
+    return ("<details class='saber' data-so-app hidden><summary>Garage 61</summary><p>A app usa voltas de pilotos mais rápidos para perceber melhor o que é do carro e o que é teu.</p>"
+            f"{f'<p>{estado} {tira}</p>' if estado else ''}<div class='g61' data-g61></div>"
+            f"<label class='bot-ref'>Dar uma volta em ficheiro (CSV)<input type='file' accept='.csv,text/csv' data-ref {alvo}></label><p data-ref-msg role='status'></p></details>")
+
+
+def _pg_carro(res) -> str:
+    falta = f"<div class='vazio'><h2>Ainda não há voltas que cheguem</h2><p>Conduz com o mesmo setup e a app mostra aqui o que o carro faz em cada curva.</p></div>"
+    tem = res.get("last") is not None
+    temas = [("eq", "Equilíbrio", _de_outro(res, ("apoio", "mecanica")) + _equilibrio(res) if tem else falta), ("pn", "Pneus", _pneus(res)), ("al", "Alturas", _alturas(res)), ("am", "Amortecedores", _amortecedores(res)), ("re", "Retas", _de_outro(res, ("arrasto", "tudo")) + _retas(res) if tem else falta)]
+    return ("<div data-grupo><div class='temas' role='tablist'>" +
+            "".join(f"<button role='tab' data-abre='{k}' aria-selected='{'false' if i else 'true'}'>{t}</button>" for i, (k, t, _) in enumerate(temas)) + "</div>" +
+            "".join(f"<div data-painel='{k}'{' hidden' if i else ''}>{c}</div>" for i, (k, _, c) in enumerate(temas)) + f"</div>{_garage61(res)}")
+
+
+# -- testes ------------------------------------------------------------------------------
+def _grafico_voltas(stints) -> str:
+    grupos = [(s, [l.lap_time for l in s.laps if l.meta.get("valid", True)]) for s in stints]
+    grupos = [(s, t) for s, t in grupos if t][-7:]
+    if not grupos:
+        return ""
+    todos = [t for _, ts in grupos for t in ts]
+    lo, hi = min(todos), min(max(todos), statistics.median(todos) + 2.5)
+    passo = next(p for p in (0.1, 0.2, 0.5, 1.0, 2.0) if (hi - lo) / p <= 6 or p == 2.0)
+    lo, hi = math.floor(lo / passo) * passo, math.ceil(hi / passo) * passo + 1e-6
+    W, H, esq, topo, base = 1160, 320, 84, 34, 46
+    y = lambda t: topo + (hi - min(t, hi)) / (hi - lo) * (H - topo - base)  # noqa: E731  mais rápido fica em baixo
+    h = [f"<svg viewBox='0 0 {W} {H}' class='voltas-g' role='img' aria-label='Tempo de cada volta limpa, por setup'>"]
+    t = lo
+    while t <= hi:
+        h.append(f"<path class='g' d='M{esq} {y(t):.1f}H{W}'/><text x='{esq - 12}' y='{y(t) + 5:.1f}' text-anchor='end'>{_lap(t)[:-2]}</text>")
+        t += passo
+    larg = (W - esq) / len(grupos)
+    cargas = [carga(s) for s, _ in grupos]
+    sabidas = [q for q in cargas if q is not None]
+    difere = bool(sabidas) and max(sabidas) - min(sabidas) > CARGA_L  # tempos com pesos diferentes: diz-se ao pé de cada um
+    for i, (s, ts) in enumerate(grupos):
+        x0 = esq + i * larg + larg * 0.14
+        dx = min(34, larg * 0.72 / max(len(ts) - 1, 1))
+        med = statistics.median(sorted(l.lap_time for l in voltas_usadas(s.laps)))
+        fim = x0 + max(dx * (len(ts) - 1), 40)
+        h.append(f"<g{' class=ult' if i == len(grupos) - 1 else ''}>" + "".join(f"<circle cx='{x0 + k * dx:.1f}' cy='{y(v):.1f}' r='6.5'><title>{_lap(v)}</title></circle>" for k, v in enumerate(ts)) +
+                 f"<path class='med' d='M{x0 - 10:.1f} {y(med):.1f}H{fim + 10:.1f}'/></g>"
+                 f"<text class='v' x='{x0 - 10:.1f}' y='18'>{_lap(med)}</text>")
+        c = s.cond.get("track_c")
+        rot = "setup atual" if i == len(grupos) - 1 else f"setup {i + 1}"
+        h.append(f"<text x='{x0 - 10:.1f}' y='{H - 14}'>{rot}{(f', {c:.0f} °C' if difere else f', pista {c:.0f} °C') if _ok(c) else ''}{f', {cargas[i]:.0f} L' if difere and cargas[i] is not None else ''}</text>")
+    return "".join(h) + "</svg>"
+
+
+def _pg_testes(res) -> str:
+    hist = res["history"]
+    graf = _grafico_voltas(res["stints"])
+    if not hist:
+        return (f"<div class='cab'><h1>Ainda não mudaste nada</h1><p>Quando mudares o setup e conduzires, a comparação aparece aqui.</p></div>{graf}")
+    linhas = []
+    for ev in reversed(hist[-6:]):
+        cls, txt = _resultado(ev)
+        mud = _juntas(ev["changes"])
+        lis = "".join(f"<li>{_e(_nome(p, params=res['params']))} {_e(_v(a))} para {_e(_v(b))}</li>" for p, a, b in mud[:7])
+        lis += f"<li class='calmo'>e mais {len(mud) - 7}</li>" if len(mud) > 7 else ""
+        d = ev.get("delta")
+        dt = f"{'+' if d > 0 else '−'}{_n(abs(d), 2)} s" if d is not None else "–"
+        ca, cb = (ev.get("cond_before") or {}), (ev.get("cond_after") or {})
+        nota = ""
+        if ev.get("incomparavel"):
+            nota = ev["incomparavel"]
+        elif ev.get("revert"):
+            nota = "Volta ao valor anterior."
+        elif not cls:
+            if (ev.get("why") or "").startswith("Condições"):
+                nota = f"A pista mudou de {ca['track_c']:.0f} para {cb['track_c']:.0f} °C." if _ok(ca.get("track_c")) and _ok(cb.get("track_c")) and ca.get("wet") == cb.get("wet") else "Um foi em seco e o outro em molhado."
+            elif d is None:
+                nota = "Ainda não há voltas limpas dos dois lados, com os pneus quentes."
+            else:
+                nota = "A diferença ainda é menor do que a variação normal das tuas voltas."
+        if len(mud) > 1 and cls:
+            nota = f"{nota} Vale para as {len(mud)} mudanças juntas, não para cada uma.".strip()
+        linhas.append(f"<tr><td><ul class='lista-m'>{lis or '<li>Nada</li>'}</ul></td><td class='n'><b>{dt}</b></td><td><span class='res {cls}'>{txt}</span>{f'<small>{_e(nota)}</small>' if nota else ''}</td></tr>")
+    return (f"<div class='cab'><h1>O que cada setup fez ao teu tempo</h1><p>Cada ponto é uma volta limpa e o traço é o teu ritmo com esse setup. Mais abaixo é mais rápido.</p></div>{graf}"
+            f"<div class='rolar'><table><tr><th>O que mudaste, do mais recente para trás</th><th class='n'>Tempo por volta</th><th style='padding-left:28px'>Resultado</th></tr>"
+            f"{''.join(linhas).replace('</td><td><span', '</td><td style=padding-left:28px><span')}</table></div>")
+
+
+# -- página ---------------------------------------------------------------------------------
+def estilo(fonte: str | None = None) -> str:
+    """CSS da app. fonte: endereço da letra; sem ele vai dentro do ficheiro, para o relatório abrir sozinho."""
+    if fonte is None:
+        fonte = "data:font/woff2;base64," + base64.b64encode((UI / "saira.woff2").read_bytes()).decode()
+    face = f"@font-face{{font-family:Saira;src:url('{fonte}') format('woff2');font-weight:100 900;font-stretch:50% 125%;font-display:block}}"
+    return face + (UI / "estilo.css").read_text(encoding="utf-8")
+
+
+def _chave(r) -> str:
+    return f"{r['car']}|{r['track']}|{r.get('tipo', '')}"
+
+
+def estado(res, ag) -> str:
+    """Em que ponto está o setup, em poucas palavras (para a lista de setups)."""
+    n = len(ag["itens"])
+    if n:
+        return "1 mudança por fazer" if n == 1 else f"{n} mudanças por fazer"
+    if ag.get("pronto"):
+        o = (res.get("completo") or {}).get("objetivo") or {}
+        return "Pronto, falta confirmar" if o.get("tipo") in ("corrida", "endurance") and not o.get("evoluiu") else "Pronto"
+    return "Ainda sem voltas limpas" if res.get("last") is None else "Setup afinado" if (res.get("advice") or {}).get("parado") else "A medir"
+
+
+def tracado(res) -> dict | None:
+    """O desenho da pista numa linha, deitado, pela volta mais rápida: {'d', 'w', 'h'}."""
+    voltas = [l for s in res.get("stints") or [] for l in s.laps if l.meta.get("valid", True) and {"x", "z", "dist"} <= set(l.data)]
+    if not voltas:
+        return None
+    l = min(voltas, key=lambda q: q.lap_time)
+    g = np.linspace(l.data["dist"][0], l.data["dist"][-1], 240)
+    x, z = np.interp(g, l.data["dist"], l.data["x"]), np.interp(g, l.data["dist"], l.data["z"])
+    if np.ptp(z) > np.ptp(x):
+        x, z = z, -x
+    k = 200 / max(np.ptp(x), 1)
+    pts = zip((x - x.min()) * k + 8, (z.max() - z) * k + 8)
+    return {"d": "M" + "L".join(f"{a:.1f} {b:.1f}" for a, b in pts) + "Z", "w": 216, "h": round(float(np.ptp(z)) * k + 16)}
+
+
+def _melhor(res) -> float | None:
+    ts = [l.lap_time for s in res.get("stints") or [] for l in s.laps if l.meta.get("valid", True)]
+    return min(ts) if ts else None
+
+
+def _faixa_topo(res, todas, demo) -> str:
+    """A faixa com a cor do tipo: que setup é este, sempre à vista, e a saída para os outros."""
+    nome, volta_a = curto(res["track"])
+    o = (res.get("completo") or {}).get("objetivo") or {}
+    m, t = tracado(res), _melhor(res)
+    c = (res["stints"][-1].cond if res.get("stints") else res.get("cond")) or {}
+    cond = f"Pista a {c['track_c']:.0f} °C, {'molhado' if c.get('wet') else 'seco'}" if _ok(c.get("track_c")) else ""
+    ops = "".join(f"<option value='{_e(_chave(r))}'{' selected' if r is res else ''}>{_e(', '.join(x for x in (curto(r['track'])[0], r['car'], TIPOS.get(r.get('tipo', ''), '')) if x))}</option>" for r in todas)
+    outros = f"<select data-so-ficheiro aria-label='Outro setup' data-sessao>{ops}</select>" if len(todas) > 1 else "<span data-so-ficheiro>Driver DNA</span>"
+    seps = "".join(f"<button role='tab' data-ir='{k}' aria-selected='false'>{x}</button>" for k, x in ECRAS)
+    mapa = f"<svg class='pista' viewBox='0 0 {m['w']} {m['h']}' aria-hidden='true'><path d='{m['d']}'/></svg>" if m else ""
+    return (f"<header class='faixa-s'><div class='dentro'><div class='quem'><button class='todos' data-so-app data-todos hidden>Todos os setups</button>{outros}"
+            f"<h1>{_e(nome)}{f' <small>{_e(volta_a)}</small>' if volta_a else ''}</h1><p>{_e(res['car'])}</p></div>{mapa}"
+            f"<div class='feito'><button class='todos' data-so-app data-sair hidden>Sair</button><b>{_e('Exemplo' if demo else o.get('nome') or 'Tipo por escolher')}</b>{f'<p>{_e(cond)}</p>' if cond else ''}"
+            + ("<p>Não são voltas tuas</p>" if demo else f"<p class='melhor'>Melhor volta <b>{_lap(t)}</b></p>" if t else "") +
+            f"</div></div></header><div class='barra'><nav class='seps' role='tablist' aria-label='Ecrãs'>{seps}</nav><p class='vivo' data-vivo role='status'></p></div>")
+
+
+def _sessao(res, todas, demo) -> str:
+    ag = agora(res)
+    pags = {"agora": lambda: _pg_agora(res, ag), "folha": lambda: _pg_folha(res, ag), "afinar": lambda: _pg_afinar(res, ag), "carro": lambda: _pg_carro(res), "testes": lambda: _pg_testes(res)}
+    return (f"<div class='sessao {_e(res.get('tipo') or 'sem-tipo')}' data-chave='{_e(_chave(res))}'{'' if res is todas[0] else ' hidden'}>{_faixa_topo(res, todas, demo)}<main>" +
+            "".join(f"<section data-ecra='{k}'{' hidden' if k != 'agora' else ''}>{f()}</section>" for k, f in pags.items()) + "</main></div>")
+
+
+def documento(results: list, demo: bool = False) -> str:
+    corpo = "".join(_sessao(r, results, demo) for r in results) or (
+        "<main><div class='vazio'><h2>Ainda não há voltas</h2><p>Entra em pista no iRacing com a app aberta.</p></div></main>")
+    return ("<!DOCTYPE html><html lang='pt-PT'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>Driver DNA, setup</title><style>{estilo()}</style></head><body>{corpo}"
+            f"<script>{(UI / 'relatorio.js').read_text(encoding='utf-8')}</script></body></html>")
+
+
+def sem_voltas(car, track, cond, params, table, arranque, completo, aero=None, tipo="") -> dict:
+    """Carro ou pista ainda sem voltas: os mesmos ecrãs, só com o que se sabe pela garagem e pelo tempo que faz."""
+    return {"car": car, "track": track, "tipo": tipo, "cond": cond, "spec": table.spec, "table": table, "stints": [], "last": None, "advice": None, "history": [],
+            "params": params, "straight": {}, "arranque": arranque, "completo": completo, "alturas": None, "aero_conjunto": aero}
 
 
 def render(results: list, out_dir: Path, demo: bool = False) -> Path:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    results = [r for r in results if r["last"] is not None and r["last"].diag is not None]
-    h = ["<!DOCTYPE html><html lang='pt-PT'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-         f"<title>Driver DNA · Setup</title><style>{CSS}{SIMPLE_CSS}</style></head><body><main>"]
-    tabs = "".join(f"<button data-s='s{i}' class='{'on' if i == 0 else ''}'>{_e(r['car'])} · {_e(r['track'])}</button>" for i, r in enumerate(results))
-    h.append(f"<header class='top'><div class='brand'><b>DRIVER DNA</b> · setup</div><div class='tabs'>{tabs if len(results) > 1 else ''}</div></header>")
-    if demo:
-        h.append(f"<div class='card' style='border-color:{WARN}'><b class='warn'>▲ Dados simulados.</b> "
-                 "Carro e piloto virtuais (modo demo), para mostrar o relatório. Não são voltas reais.</div>")
-    if not results:
-        h.append("<div class='card'>Ainda não há voltas com setup gravado. Grava pelo menos 3 voltas válidas com o gravador novo.</div>")
-    for i, r in enumerate(results):
-        h.append(_simple_section(r, f"s{i}", i > 0))
-    h.append(f"<p class='foot'>Gerado em {datetime.now():%d/%m/%Y %H:%M}. Os valores e saltos vêm do manual oficial do carro e do que a app viu na tua garagem; "
-             "nenhum valor é inventado. Muda uma coisa de cada vez.</p>")
-    h.append("</main><script>" + JS + """
-document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',()=>{
-  document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));
-  document.querySelectorAll('section.session').forEach(s=>s.hidden=s.id!==b.dataset.s);}));
-</script></body></html>""")
+    results = sorted((r for r in results if r.get("stints")), key=lambda r: r["stints"][-1].start, reverse=True)  # a sessão mais recente primeiro
     path = out_dir / "driver-dna-setup.html"
-    path.write_text("".join(h), encoding="utf-8")
+    path.write_text(documento(results, demo), encoding="utf-8")
+    ficha = {_chave(r): {"estado": estado(r, agora(r)), "mapa": tracado(r)} for r in results}  # para a lista de setups da app
+    path.with_suffix(".json").write_text(json.dumps(ficha, ensure_ascii=False), encoding="utf-8")
     return path

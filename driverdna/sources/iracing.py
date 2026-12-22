@@ -26,6 +26,7 @@ except Exception:  # pragma: no cover
     irsdk = None
 
 OFF_TRACK, ON_TRACK = 0, 3  # irsdk.TrkLoc
+RIVAIS_MAX_S = 900.0  # só se guardam os outros carros dos últimos 15 minutos (a volta mais longa, Nordschleife, ~9 min)
 
 
 def _km(text) -> float:
@@ -44,14 +45,21 @@ def _rpm(value) -> float:
         return 0.0
 
 
+def nome_pista(wi: dict) -> str:
+    """Nome da pista com o traçado, a partir da secção WeekendInfo (igual em direto e nos ficheiros .ibt)."""
+    track = wi.get("TrackDisplayName") or wi.get("TrackName") or "?"
+    cfg = wi.get("TrackConfigName")
+    return f"{track} - {cfg}" if cfg else track
+
+
 class IRacingSource:
     """Fonte de frames do iRacing. Devolve dicts no formato comum do gravador."""
 
     sim = "iRacing"
 
     def __init__(self, on_setup=None):
-        self.on_setup = on_setup  # chamado com (carro, parâmetros) sempre que o setup muda
-        self._rivals: list = []  # (t, carIdx, distância na volta, superfície) dos carros da mesma classe
+        self.on_setup = on_setup  # chamado com (carro, parâmetros, info) sempre que o setup muda
+        self._rivals: list = []  # (t, carIdx, distância na volta, superfície) dos outros carros
         self._rival_ids: dict = {}  # carIdx -> {"car": ..., "class": ...}
         self._rival_tick = 0
         self._vars = None
@@ -62,6 +70,7 @@ class IRacingSource:
         self._incidents = None
         self._meta = None
         self._info_update = -1
+        self._sessao_num = None  # treino, qualificação ou corrida: a mesma ligação passa por todas
 
     # -- ligação ---------------------------------------------------------
     def connect(self) -> bool:
@@ -92,8 +101,9 @@ class IRacingSource:
     def _refresh_meta(self):
         ir = self.ir
         upd = ir.session_info_update
-        if upd == self._info_update and self._meta:
+        if upd == self._info_update and self._meta and (self._sessao_num is None or ir["SessionNum"] == self._sessao_num):
             return
+        self._sessao_num = ir["SessionNum"]
         self._info_update = upd
         if self._vars is None:
             self._vars = set(ir.var_headers_names or [])
@@ -101,15 +111,13 @@ class IRacingSource:
         wi = ir["WeekendInfo"] or {}
         idx = di.get("DriverCarIdx")
         me = next((d for d in di.get("Drivers", []) if d.get("CarIdx") == idx), {})
-        track = wi.get("TrackDisplayName") or wi.get("TrackName") or "?"
-        cfg = wi.get("TrackConfigName")
-        if cfg:
-            track = f"{track} - {cfg}"
+        track = nome_pista(wi)
         my_class_id = me.get("CarClassID")
         self._rival_ids = {
-            d.get("CarIdx"): {"car": d.get("CarScreenName") or "?", "class": d.get("CarClassShortName") or ""}
+            d.get("CarIdx"): {"car": d.get("CarScreenName") or "?", "class": d.get("CarClassShortName") or "",
+                             "outra_classe": d.get("CarClassID") != my_class_id}
             for d in di.get("Drivers", [])
-            if d.get("CarIdx") != idx and d.get("CarClassID") == my_class_id and not d.get("CarIsPaceCar")
+            if d.get("CarIdx") != idx and not d.get("CarIsPaceCar")
             and not d.get("IsSpectator")
         }
         car_class = me.get("CarClassShortName") or ""
@@ -118,6 +126,8 @@ class IRacingSource:
         self._meta = {
             "sim": self.sim,
             "car": me.get("CarScreenName") or me.get("CarPath") or "?",
+            "car_id": me.get("CarID"),  # os números do iRacing servem para achar o carro e a pista na Garage 61
+            "track_id": wi.get("TrackID"),
             "car_class": car_class,
             "track": track,
             "track_length": _km(wi.get("TrackLength")),
@@ -131,6 +141,12 @@ class IRacingSource:
             },
             "steer_max": float(ir["SteeringWheelAngleMax"] or 0.0),
         }
+        try:
+            from ..setup.objetivo import do_jogo
+
+            self._meta["sessao"] = do_jogo((ir["SessionInfo"] or {}).get("Sessions") or [], self._sessao_num, di)
+        except Exception as exc:  # sem isto o piloto escolhe na app
+            print(f"  (aviso: não consegui ler o tipo de sessão: {exc})")
         # condições iniciais pela informação da sessão (os valores ao vivo substituem-nas)
         cond = {}
         for k, key in (("air_c", "TrackAirTemp"), ("track_c", "TrackSurfaceTemp")):
@@ -149,8 +165,15 @@ class IRacingSource:
                 self._meta["setup"] = to_raw_dict(params)
                 self._meta["setup_hash"] = setup_hash(params)
                 self._meta["setup_paths"] = to_path_dict(params)
+                # Nome do ficheiro de setup carregado e se já foi mexido: um setup tal como veio do ficheiro
+                # (oficial do iRacing, comprado ou partilhado) fica na biblioteca de exemplos.
+                info = {"nome": di.get("DriverSetupName") or "", "modificado": di.get("DriverSetupIsModified", 1),
+                        "pista": track}
+                self._meta["setup_nome"] = info["nome"]
                 if self.on_setup:
-                    self.on_setup(self._meta["car"], params)
+                    # Os dois que recebem (aprendiz da app e SetupLearner do gravar) aceitam o 3.º argumento.
+                    # Antes havia aqui um 'except TypeError' que, com um erro dentro do aprendiz, o chamava duas vezes.
+                    self.on_setup(self._meta["car"], params, info)
         except Exception as exc:  # o gravador nunca pára por causa do setup
             print(f"  (aviso: não consegui ler o setup: {exc})")
 
@@ -215,6 +238,7 @@ class IRacingSource:
                 "sector": 1 if pct < 1 / 3 else (2 if pct < 2 / 3 else 0),
                 "ok": motivo is None,
                 "motivo": motivo,
+                "last_lap": float(ir["LapLastLapTime"] or 0.0),  # tempo oficial da volta anterior (chega pouco depois da meta)
             }
             if abs_on is not None:
                 frame["abs_on"] = float(bool(abs_on))
@@ -230,7 +254,7 @@ class IRacingSource:
                     cond["rain_pct"] *= 100.0
                 if cond:
                     self._meta["cond"] = cond
-            # Outros carros da mesma classe, a ~10 Hz: servem de referência de velocidade em reta
+            # Outros carros, a ~10 Hz: referência de velocidade em reta e, de qualquer classe, quem te dá vácuo
             self._rival_tick += 1
             if self._rival_ids and self._rival_tick % 6 == 0 and self._meta and self._meta.get("track_length"):
                 pcts = ir["CarIdxLapDistPct"] or []
@@ -239,6 +263,10 @@ class IRacingSource:
                 for ci in self._rival_ids:
                     if ci is not None and ci < len(pcts) and pcts[ci] >= 0:
                         self._rivals.append((round(t, 3), ci, round(pcts[ci] * L, 2), surf[ci] if ci < len(surf) else -1))
+            # Na garagem ou nas boxes não fecha volta nenhuma e as amostras acumulavam-se sem fim
+            # (memória e um ficheiro enorme na volta seguinte). Uma volta nunca dura mais do que isto.
+            if self._rival_tick % 600 == 0 and self._rivals:
+                self._rivals = [r for r in self._rivals if t - RIVAIS_MAX_S <= r[0] <= t]
             # Canais extra para o setup, só se o carro os tiver
             vs = self._vars or set()
             for c, pre in (("lf", "LF"), ("rf", "RF"), ("lr", "LR"), ("rr", "RR")):
@@ -246,6 +274,8 @@ class IRacingSource:
                     frame[f"{c}_shock_vel"] = float(ir[f"{pre}shockVel"] or 0.0)
                 if f"{pre}rideHeight" in vs:
                     frame[f"{c}_rh"] = float(ir[f"{pre}rideHeight"] or 0.0)
+            if "VertAccel" in vs:  # o peso em cima dos pneus: inclinação da pista, lombas e compressões
+                frame["vert_acc"] = float(ir["VertAccel"] or 0.0)
             for k, name in (("dc_bias", "dcBrakeBias"), ("dc_abs", "dcABS"), ("dc_tc", "dcTractionControl")):
                 if name in vs:
                     frame[k] = float(ir[name] or 0.0)

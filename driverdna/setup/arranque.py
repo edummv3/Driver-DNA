@@ -15,7 +15,6 @@ quanto, e o valor final é o que o jogo mostrar.
 from __future__ import annotations
 
 import json
-import math
 from pathlib import Path
 
 REF_FILE = Path(__file__).resolve().parent / "referencias.json"
@@ -70,7 +69,7 @@ def _asa(params, table, ref, out):
     md, mdr = t.get("max_downforce", {}), t.get("min_drag", {})
     if not (wing and wing.value.is_number and md.get("wing") and mdr.get("wing") is not None):
         return
-    vref = ref.get("vmax_kmh") if ref else None
+    vref = ref.get("vmax_kmh") if ref and ref.get("vmax_sem_vacuo") else None  # com vácuo a velocidade engana
     baixo = (ref or {}).get("apoio") == "baixo" or (vref is not None and vref >= 265)
     if not baixo:
         return
@@ -90,31 +89,42 @@ def _asa(params, table, ref, out):
     })
 
 
-def _pressoes(params, table, ref, out):
-    alvo = (ref or {}).get("pressoes_quente_kpa")
-    if not alvo:
-        return
+def _pressoes(params, table, ref, out, exemplos=None):
+    """Pista seca: a pressão a frio dos GT3 fica no mínimo que o jogo aceita (159 kPa no Corvette).
+
+    As fontes não concordam na pressão a quente certa (150 a 184 kPa), por isso a pressão a quente
+    de referência é só informação e nunca decide a pressão a frio."""
+    alvo = (ref or {}).get("pressoes_quente_kpa") or {}
     for eixo, cs, nome in (("f", ("lf", "rf"), "à frente"), ("r", ("lr", "rr"), "atrás")):
-        quente = [params.get(f"hot_pressure_{c}") for c in cs]
         frio = [params.get(f"pressure_{c}") for c in cs]
-        if not all(q and q.value.is_number for q in quente) or not all(f and f.value.is_number for f in frio):
+        if not all(f and f.value.is_number for f in frio):
             continue
-        if quente[0].value.unit != "kpa" or any(abs(q.value.num - f.value.num) < 0.5 for q, f in zip(quente, frio)):
-            continue  # ainda sem stint (a quente = a frio) ou noutra unidade
-        delta = sum(alvo[c] for c in cs) / 2 - sum(q.value.num for q in quente) / 2
-        if abs(delta) < 5:
+        sp = table.spec.get("params", {}).get(f"pressure_{cs[0]}", {})
+        lo, _ = table.limites(frio[0])
+        if lo is None or not sp.get("seco_no_minimo") or max(f.value.num for f in frio) <= lo + 1e-9:
+            continue
+        # Só com prova: os setups de referência desta pista usam o mínimo (sem exemplos não se mexe).
+        from .biblioteca import intervalo
+
+        iv = intervalo(exemplos or [], frio[0].pid, frio[0].value.unit)
+        if iv is None or iv["max"] > lo + 1e-9:
             continue
         info = table.info(frio[0])
-        n = int(round(delta / info.step)) if info.step else None
+        n = -int(round((frio[0].value.num - lo) / info.step)) if info.step else None
         tgt, note = _move(table, frio[0], n)
+        quente = [params.get(f"hot_pressure_{c}") for c in cs]
+        porque = f"Os {iv['n']} setups de referência desta pista usam o mínimo que o jogo aceita ({lo:g} kPa)."
+        if all(q and q.value.is_number and q.value.unit == "kpa" for q in quente) and all(c in alvo for c in cs) \
+                and any(abs(q.value.num - f.value.num) >= 0.5 for q, f in zip(quente, frio)):
+            porque += (f" Para informação: a quente chegaste a {sum(q.value.num for q in quente) / 2:.0f} kPa; "
+                       f"um piloto rápido andou nos {sum(alvo[c] for c in cs) / 2:.0f} kPa.")
         out.append({
-            "id": f"pressao_{eixo}", "titulo": f"Pressão a frio {nome} {'mais baixa' if delta < 0 else 'mais alta'}",
+            "id": f"pressao_{eixo}", "titulo": f"Pressão a frio {nome} no mínimo",
             "param": f"Pressão de início ({' e '.join(c.upper() for c in cs)})", "de": frio[0].value.raw,
-            "para": tgt.raw if tgt is not None else f"cerca de {frio[0].value.num + delta:.0f} kPa", "cliques": n, "nota": note,
-            "porque": f"No último stint os pneus {nome} chegaram a {sum(q.value.num for q in quente) / 2:.0f} kPa a quente; "
-                      f"a referência anda nos {sum(alvo[c] for c in cs) / 2:.0f} kPa.",
+            "para": tgt.raw if tgt is not None else f"{lo:g} kPa", "cliques": n, "nota": note if tgt is not None else "limite do jogo",
+            "porque": porque,
             "depois": "Muda os dois lados do eixo por igual.",
-            "fonte": (ref or {}).get("fonte", "") + ". " + (ref or {}).get("pressoes_nota", ""),
+            "fonte": sp.get("src", ""),
         })
 
 
@@ -185,7 +195,12 @@ def plano(car: str, track: str, cond: dict, params: dict, table, refs: list[dict
     if not cond.get("wet"):
         _asa(params, table, ref, mud)
         if pneus_novos(params, table):
-            _pressoes(params, table, ref, mud)
+            exemplos = []
+            if getattr(table, "path", None) is not None and table.spec.get("id"):
+                from .biblioteca import carrega
+
+                exemplos = carrega(Path(table.path).parent.parent.parent, table.spec["id"], track)
+            _pressoes(params, table, ref, mud, exemplos)
             _cambagem(params, table, mud)
     avisos = [c for c in conditions_advice(cond, params, table) if c["kind"] in ("aviso", "sugestao")] if cond else []
     tempo = tempo_esperado(ref, cond) if ref else None
@@ -222,10 +237,3 @@ def texto_tempo(pl: dict) -> str:
         s += (f". Com a pista a {pc:.0f} °C, um tempo igualmente bom anda entre {_lap(t['lo'])} e {_lap(t['hi'])}"
               " (estimativa)")
     return s + "."
-
-
-def resumo_curto(pl: dict) -> list[str]:
-    """Linhas curtas para a janela da app."""
-    out = [f"{m['titulo']}: {m['de']} → {m['para']}" for m in pl.get("mudancas", [])]
-    out += [a["txt"] for a in pl.get("avisos", [])]
-    return out

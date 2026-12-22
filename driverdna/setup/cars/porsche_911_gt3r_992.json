@@ -1,0 +1,39 @@
+{
+  "id": "porsche_911_gt3r_992",
+  "name": "Porsche 911 GT3 R (992)",
+  "match": [
+    "911 gt3 r (992)",
+    "porsche 911 gt3 r (992)"
+  ],
+  "class": "GT3",
+  "wheelbase_m": 2.507,
+  "redline_rpm": 9500,
+  "manual": {
+    "title": "iRacing - Porsche 911 GT3 R (992) User Manual",
+    "url": "https://s100.iracing.com/wp-content/uploads/2024/09/Porsche-911-GT3-R-992_V2.pdf"
+  },
+  "fonte": "Gerado a 21/12/2026 a partir do manual oficial. Os sentidos e limites vêm do manual; o que diz 'por confirmar' a app trata como desconhecido.",
+  "notes": [
+    "O manual não traz os alvos de aerodinâmica (máximo apoio / arrasto mínimo): a app não sugere alturas para este carro até haver dados.",
+    "Faltam para a sugestão de asa e alturas: targets.aero_model.ref (calculadora aerodinâmica do jogo) e a altura mínima de cada eixo (garagem)."
+  ],
+  "params": {
+    "arb_f": {
+      "stiffer": "up",
+      "src": "Manual: valor mais alto = mais rígida (mais subviragem)"
+    },
+    "arb_r": {
+      "stiffer": "up",
+      "src": "Manual: valor mais alto = mais rígida (mais sobreviragem)"
+    },
+    "gear_stack": {
+      "src": "Manual: três escalonamentos (Short Stack para pistas lentas)"
+    }
+  },
+  "targets": {
+    "cross_weight_pct": {
+      "value": 50.0,
+      "src": "Manual: 50,0% é em geral o ideal em circuitos"
+    }
+  }
+}

@@ -8,7 +8,8 @@ from pathlib import Path
 
 from .advisor import advise, evaluate
 from .arranque import plano
-from .diagnose import analyse_stint, centros, despistes, fit_steer, junta_despistes
+from .diagnose import analyse_stint, anuladas, centros, despistes, fit_steer, junta_anuladas, junta_despistes
+from .objetivo import diferenca, e_da_garagem, evolucao, separa
 from .params import from_raw_dict
 from .table import SetupTable
 
@@ -21,6 +22,7 @@ class Stint:
     params: dict
     laps: list
     diag: object = None
+    evolucao: dict | None = None  # o que muda ao longo do stint (objetivo.evolucao)
 
     @property
     def cond(self) -> dict:
@@ -38,7 +40,8 @@ class Stint:
 
     @property
     def start(self) -> str:
-        return min(l.meta.get("recorded_at", "") for l in self.laps)
+        # 'feita_em' é a hora de cada volta; 'recorded_at' é a hora a que o gravador (ou a app) abriu
+        return min(l.meta.get("feita_em") or l.meta.get("recorded_at", "") for l in self.laps)
 
 
 def build_stints(laps) -> dict:
@@ -64,34 +67,113 @@ def build_stints(laps) -> dict:
     return out
 
 
-def run(laps, root: Path) -> list[dict]:
-    """Uma análise por carro + pista, com o stint mais recente e o histórico de testes."""
+def analisa(stints: list, table, root: Path | None = None) -> None:
+    """Diagnóstico de cada stint, com a mesma direção e as mesmas curvas para todos se poderem comparar."""
+    L = table.spec.get("wheelbase_m", 2.7)
+    max_rpm = table.spec.get("redline_rpm") or (stints[-1].laps[0].meta.get("max_rpm", 0) if stints else 0)
+    validas = [l for st in stints for l in st.laps if l.meta.get("valid", True)]
+    steer = fit_steer(validas, L, table.spec.get("steer_ratio")) if len(validas) >= 2 else None
+    curvas = centros(validas) if len(validas) >= 2 else None
+    for st in stints:
+        table.registar(st.params)  # entre stints podem ter sido vários cliques: nunca conta como um
+        st.diag = analyse_stint(st.laps, L=L, max_rpm=max_rpm, steer=steer, centres=curvas)
+    ultimo = next((s for s in reversed(stints) if s.diag is not None), None)
+    if ultimo:
+        try:
+            ultimo.evolucao = evolucao(ultimo, lambda ls: analyse_stint(ls, L=L, max_rpm=max_rpm, steer=steer, centres=curvas))
+        except Exception:  # é um extra: nunca impede o resto
+            import traceback
+
+            traceback.print_exc()
+    if root is not None and ultimo:
+        from ..referencia import analisar, aplica
+
+        try:  # só com as voltas do setup atual: as de outro setup não dizem nada deste
+            aplica(ultimo.diag, analisar(root, ultimo.car, ultimo.track, ultimo.laps))
+        except Exception:  # a volta de outro piloto é um extra
+            import traceback
+
+            traceback.print_exc()
+
+
+def aero_medida(table, car: str, track: str, stints: list, pastas=None):
+    """Lê os .ibt novos e devolve uma função: params -> (alturas medidas, decisão sobre asa e alturas)."""
+    from . import alturas as alt
+    from .arranque import referencia
+    from .params import to_raw_dict
+    from .setup_completo import asa_manual, com_manual
+    from .straights import compare, vmax_sem_vacuo
+
+    alt.atualiza(table, car, pastas)
+    ref = referencia(car, track)
+
+    def decide(params: dict) -> tuple[dict | None, dict]:
+        atual = alt.plataforma(to_raw_dict(params))
+        # o equilíbrio e a velocidade na reta têm de ser do setup que está no carro
+        st = next((s for s in reversed(stints) if s.diag is not None and alt.igual(alt.plataforma(to_raw_dict(s.params)), atual)), None)
+        retas = None
+        if st:
+            limpas, comp = [l for l in st.laps if l.meta.get("valid", True)], st.laps[0].meta.get("track_length", 0)
+            retas = {**compare(limpas, comp, car), "vmax_sem_vacuo": vmax_sem_vacuo(limpas, comp)}
+        al = alt.ultimas(table, track, atual)
+        diag = st.diag if st else None
+        cj = alt.conjunto(params, table, al, diag, retas, ref, stints)
+        # com o carro sem pedir nada, a asa parte do apoio que o manual dá à pista (só há tabela para GT3 em seco)
+        gt3 = (table.spec.get("class") or ("GT3" if "gt3" in car.lower() else "")) == "GT3"
+        if gt3 and not (stints and (stints[-1].cond or {}).get("wet")):
+            cj = com_manual(cj, asa_manual(params, table, track, diag, stints), bool(diag and alt._perde_na_reta(diag, retas, ref)))
+        return al, cj
+
+    return decide
+
+
+def run(laps, root: Path, pastas=None) -> list[dict]:
+    """Uma análise por setup (carro, pista e tipo), com o stint mais recente e o histórico de testes."""
     results = []
-    for (car, track), stints in build_stints(laps).items():
+    for (car, track, tipo), voltas in separa(root, [l for l in laps if l.meta.get("setup")]).items():
+        stints = build_stints(voltas)[(car, track)]
+        da_garagem = e_da_garagem(root, car, track, tipo)  # senão o que está na garagem é de outro setup deste carro
         table = SetupTable(root, car)
-        L = table.spec.get("wheelbase_m", 2.7)
-        max_rpm = table.spec.get("redline_rpm") or stints[-1].laps[0].meta.get("max_rpm", 0)
-        validas = [l for st in stints for l in st.laps if l.meta.get("valid", True)]
-        steer = fit_steer(validas, L, table.spec.get("steer_ratio")) if len(validas) >= 3 else None
-        curvas = centros(validas) if len(validas) >= 3 else None
-        for st in stints:
-            table.observe(st.params)
-            st.diag = analyse_stint(st.laps, L=L, max_rpm=max_rpm, steer=steer, centres=curvas)
+        analisa(stints, table, root)
         history = []
         for a, b in zip(stints, stints[1:]):
             ev = evaluate({"params": a.params, "laps": a.laps, "diag": a.diag},
                           {"params": b.params, "laps": b.laps, "diag": b.diag})
             ev["from"], ev["to"] = a.start, b.start
             _conditions_check(ev, a.cond, b.cond)
+            _carga_check(ev, diferenca(a, b))
             history.append(ev)
         last = next((s for s in reversed(stints) if s.diag is not None), None)
         fugas = despistes(stints[-1].laps)
         # com a traseira a fugir conta o setup em que ela foge, mesmo sem voltas limpas para o medir
-        latest_setup = _latest_setup(root, table, last.params if last and len(fugas) < 2 else stints[-1].params)
+        latest_setup = last.params if last and len(fugas) < 2 else stints[-1].params
+        if da_garagem:
+            latest_setup = _latest_setup(root, table, latest_setup)
         arranque = plano(car, track, last.cond if last else {}, latest_setup, table)
         if last:
             junta_despistes(last.diag, fugas, len(stints[-1].laps))
-        adv = advise(last.diag, latest_setup, table, history, arranque["mudancas"]) if last else None
+            junta_anuladas(last.diag, anuladas(stints[-1].laps, track, stints[-1].laps[0].meta.get("track_length", 0.0)))
+        amort = None
+        if last:
+            try:  # medidos nas voltas, mandam nas sugestões de amortecedores
+                from .amortecedores import estado
+
+                amort = estado(table, track, latest_setup, last.diag)
+            except Exception:
+                import traceback
+
+                traceback.print_exc()
+        aderencia = None
+        if last:
+            try:  # depois dos despistes, para contar com a traseira a fugir
+                from .aderencia import por_curva
+
+                aderencia = por_curva([l for l in last.laps if l.meta.get("valid", True)], last.diag, bool(last.cond.get("wet")))
+            except Exception:
+                import traceback
+
+                traceback.print_exc()
+        adv = advise(last.diag, latest_setup, table, history, arranque["mudancas"], amort) if last else None
         if last:
             adv["checks"] = conditions_advice(last.cond, latest_setup, table) + adv["checks"]
         straight = {"available": False}
@@ -101,18 +183,29 @@ def run(laps, root: Path) -> list[dict]:
             valid = [l for l in last.laps if l.meta.get("valid", True)]
             straight = compare(valid, last.laps[0].meta.get("track_length", 0), car)
             adv["checks"] = straight_advice(straight, latest_setup, table, last.diag) + adv["checks"]
+        atual = _latest_setup(root, table, stints[-1].params, sempre=True) if da_garagem else stints[-1].params
+        als, aero = None, None
+        try:
+            als, aero = aero_medida(table, car, track, stints, pastas)(atual)
+            if als and last:
+                last.diag.aero = {"available": True, "front_mm": als["reta"]["frente"], "rear_mm": als["reta"]["tras"]}
+        except Exception:  # sem alturas o resto do relatório continua a valer
+            import traceback
+
+            traceback.print_exc()
         completo = None
         try:
             from .setup_completo import gerar
 
-            completo = gerar(car, track, last.cond if last else {}, _latest_setup(root, table, stints[-1].params, sempre=True), table, stints)
+            completo = gerar(car, track, last.cond if last else {}, atual, table, stints, aero=aero, tipo=tipo)
         except Exception:  # a folha completa nunca pode impedir o resto do relatório
             import traceback
 
             traceback.print_exc()
-        results.append({"car": car, "track": track, "spec": table.spec, "table": table, "stints": stints,
+        results.append({"car": car, "track": track, "tipo": tipo, "no_carro": atual, "spec": table.spec, "table": table, "stints": stints,
                         "last": last, "advice": adv, "history": history, "params": latest_setup,
-                        "straight": straight, "arranque": arranque, "completo": completo})
+                        "straight": straight, "arranque": arranque, "completo": completo,
+                        "alturas": als, "aero_conjunto": aero, "aderencia": aderencia})
     return results
 
 
@@ -156,6 +249,18 @@ def _conditions_check(ev: dict, ca: dict, cb: dict):
         ev.pop("revert", None)  # com condições diferentes não se manda reverter: repete-se o teste
 
 
+def _carga_check(ev: dict, porque: str):
+    """Com outro combustível, ou qualificação contra corrida, a diferença de tempo não é do setup."""
+    if porque and ev.get("delta") is not None:
+        ev.update(verdict="inconclusivo (não comparável)", why=porque, incomparavel=porque)
+        ev.pop("revert", None)
+
+
+def _fora(v: float, quer: list, outro: list) -> bool:
+    """Se o valor está para o lado errado da gama. Nem todos os carros contam no mesmo sentido (no Mercedes a chuva é 1 a 5)."""
+    return v < quer[0] if quer[0] > (outro or [0])[0] else v > quer[1]
+
+
 def conditions_advice(cond: dict, params: dict, table) -> list[dict]:
     """Verificações ligadas ao tempo: chuva e temperatura (manual p. 12, 15 e 22)."""
     out = []
@@ -178,13 +283,13 @@ def conditions_advice(cond: dict, params: dict, table) -> list[dict]:
             out.append({"kind": "aviso", "txt": f"A pista está molhada e tens pneus {tyre.value.raw}. Para chuva, muda o tipo de pneu para Wet.", "src": "Manual p. 12"})
         for pid, name in (("abs", "ABS"), ("tc", "controlo de tração")):
             p, sp = params.get(pid), spec.get(pid, {})
-            if p and p.value.is_number and "wet" in sp and p.value.num < sp["wet"][0]:
+            if p and p.value.is_number and "wet" in sp and _fora(p.value.num, sp["wet"], sp.get("dry")):
                 out.append({"kind": "sugestao", "txt": f"Com chuva o manual recomenda o {name} entre {sp['wet'][0]} e {sp['wet'][1]}; tens {p.value.raw}.", "src": sp.get("src", "")})
     else:
         for pid, name in (("abs", "ABS"), ("tc", "controlo de tração")):
             p, sp = params.get(pid), spec.get(pid, {})
-            if p and p.value.is_number and "dry" in sp and p.value.num > sp["dry"][1]:
-                out.append({"kind": "aviso", "txt": f"Pista seca com o {name} em {p.value.raw}: o manual recomenda {sp['dry'][0]} a {sp['dry'][1]} em seco (7 a 11 é para chuva).", "src": sp.get("src", "")})
+            if p and p.value.is_number and "dry" in sp and _fora(p.value.num, sp["dry"], sp.get("wet", [99])):
+                out.append({"kind": "aviso", "txt": f"Pista seca com o {name} em {p.value.raw}: o manual recomenda {sp['dry'][0]} a {sp['dry'][1]} em seco" + (f" ({sp['wet'][0]} a {sp['wet'][1]} é para chuva)." if "wet" in sp else "."), "src": sp.get("src", "")})
     if trk is not None and trk >= 40 and not cond.get("wet"):
         out.append({"kind": "info", "txt": f"Pista quente ({trk:.0f} °C): os pneus aquecem e ganham pressão mais depressa e escorregam mais. "
                     "Vê as pressões a quente no separador Pneus. Com calor, o manual diz que compensa mais apoio aerodinâmico.",

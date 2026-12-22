@@ -149,6 +149,63 @@ class JanelaTest(unittest.TestCase):
                 s.shutdown()
                 s.server_close()
 
+    def test_carro_novo_sem_voltas_tem_ecra_e_nao_pede_relatorio(self):
+        import json
+        import urllib.request
+
+        from driverdna.app import App, servidor
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ir = IRacingFalso()
+            lig = Ligacao(Path(tmp) / "dados", ir)
+            lig.gravar = False
+            app = App(Path(tmp) / "dados", Path(tmp) / "rel", lig)
+            pedidos = []
+            app.pedir = pedidos.append
+            lig.start()
+            s, url = servidor(app)
+            try:
+                fim = time.monotonic() + 10
+                while not (e := json.load(urllib.request.urlopen(url + "estado")))["novo"]:
+                    self.assertLess(time.monotonic(), fim)
+                    time.sleep(0.05)
+                self.assertEqual(e["vivo"], f"{CAR}|Pista")
+                h = urllib.request.urlopen(url + "r/novo").read().decode()
+                self.assertIn("data-ecra='folha'", h)
+                self.assertEqual(pedidos, [])
+            finally:
+                s.shutdown()
+                s.server_close()
+                lig.terminar()
+
+    def test_relatorio_atualiza_se_sozinho_uma_vez_por_novidade(self):
+        import os
+
+        from driverdna.app import App
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dados = Path(tmp) / "dados"
+            app = App(dados, Path(tmp) / "rel", Ligacao(dados, IRacingFalso()))
+            pedidos = []
+            app.pedir = pedidos.append
+            app.estado()
+            self.assertEqual(pedidos, [])  # sem voltas não há relatório a fazer
+            app._res = {"com_setup": 3}
+            app._atualiza_sozinho()
+            app._atualiza_sozinho()  # falhou ou ainda não acabou: com os mesmos dados não insiste
+            self.assertEqual(pedidos, ["relatorio/setup"])
+            f = app.ficheiros["setup"]
+            f.parent.mkdir()
+            f.write_text("x")
+            app._atualiza_sozinho()
+            self.assertEqual(len(pedidos), 1)
+            g = dados / "setup" / "carro" / "ultimo_setup.json"
+            g.parent.mkdir(parents=True)
+            g.write_text("{}")
+            os.utime(g, (time.time() + 60,) * 2)  # o setup mudou na garagem depois do relatório
+            app._atualiza_sozinho()
+            self.assertEqual(len(pedidos), 2)
+
 
 class TestVoltasLimpas(unittest.TestCase):
     def test_saida_curta_sem_incidente_conta(self):

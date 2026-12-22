@@ -162,6 +162,8 @@ def simulate_lap(setup, rng, lap_n, aggressive_corners=(3, 7), fuel0=50.0):
         else:
             throttle = min(1.0, max(thr_prev, 0.15) + thr_rate * DT) if abs(d - apex) < arc else 1.0
             brake = 0.0
+        if acc > -1.0 and (vi >= 0.99 * vmax or (acc > 0.5 and (before or thr_prev >= 1.0))):
+            brake, throttle = 0.0, 1.0  # ainda a ganhar velocidade ou já à máxima: a curva faz-se a fundo
         thr_prev = throttle
         ay = vi * vi * kappa
         peak = v_ap * v_ap / R
@@ -191,7 +193,7 @@ def simulate_lap(setup, rng, lap_n, aggressive_corners=(3, 7), fuel0=50.0):
         frames.append({
             "t": t, "lap": lap_n, "dist": d, "speed": vi, "throttle": throttle, "brake": brake,
             "thr_f": thr_f, "brk_f": brake, "steer": swa / STEER_MAX, "gear": gear, "rpm": rpm,
-            "lat_acc": ay, "long_acc": acc, "yaw_rate": r, "vlat": vi * math.sin(beta), "vlong": vi * math.cos(beta),
+            "lat_acc": ay, "long_acc": acc, "vert_acc": 9.81, "yaw_rate": r, "vlat": vi * math.sin(beta), "vlong": vi * math.cos(beta),
             "x": x, "z": z, "fuel": fuel, "sector": 1, "ok": True, "abs_on": abs_on,
         })
         d += max(vi, 5) * DT

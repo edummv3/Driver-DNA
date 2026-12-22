@@ -43,10 +43,6 @@ def _lap(t) -> str:
     return f"{int(m)}:{s:06.3f}".replace(".", ",")
 
 
-def _gain(x) -> str:
-    return "–" if x is None or math.isnan(x) else ("−" if x >= 0 else "+") + _n(abs(x), 3) + " s"
-
-
 def _poly(xs, ys, fx, fy) -> str:
     return " ".join(f"{fx(x):.1f},{fy(y):.1f}" for x, y in zip(xs, ys))
 

@@ -1,0 +1,140 @@
+{
+  "id": "bmw_m4_gt3",
+  "name": "BMW M4 GT3",
+  "match": [
+    "bmw m4 gt3"
+  ],
+  "class": "GT3",
+  "wheelbase_m": 2.916,
+  "redline_rpm": 7000,
+  "manual": {
+    "title": "iRacing - BMW M4 GT3 User Manual",
+    "url": "https://s100.iracing.com/wp-content/uploads/2024/07/BMW-M4-GT3-Manual_V3.pdf"
+  },
+  "fonte": "Gerado a 21/12/2026 a partir do manual oficial. Os sentidos e limites vêm do manual; o que diz 'por confirmar' a app trata como desconhecido.",
+  "notes": [
+    "Faltam para a sugestão de asa e alturas: targets.aero_model.ref (calculadora aerodinâmica do jogo) e a altura mínima da frente (garagem).",
+    "Desde 2025 S4 o BMW M4 GT3 EVO tem alturas ajustáveis diretamente (sem perch offset); o manual V3 é anterior."
+  ],
+  "params": {
+    "arb_f": {
+      "stiffer": "up",
+      "src": "Manual: D1-D1 (mais macia) a D6-D6 (mais rígida), 11 configurações"
+    },
+    "arb_r": {
+      "stiffer": "up",
+      "src": "Manual: D1-D1 (mais macia) a D4-D4 (mais rígida), 7 configurações"
+    },
+    "lsc_f": {
+      "min": 0,
+      "max": 11,
+      "step": 1,
+      "more_damping": "up",
+      "src": "Manual: 0 = mínimo amortecimento, 11 = máximo"
+    },
+    "lsc_r": {
+      "min": 0,
+      "max": 11,
+      "step": 1,
+      "more_damping": "up",
+      "src": "Manual: 0 = mínimo amortecimento, 11 = máximo"
+    },
+    "lsr_f": {
+      "min": 0,
+      "max": 11,
+      "step": 1,
+      "more_damping": "up",
+      "src": "Manual: 0 = mínimo amortecimento, 11 = máximo"
+    },
+    "lsr_r": {
+      "min": 0,
+      "max": 11,
+      "step": 1,
+      "more_damping": "up",
+      "src": "Manual: 0 = mínimo amortecimento, 11 = máximo"
+    },
+    "hsc_f": {
+      "min": 0,
+      "max": 11,
+      "step": 1,
+      "more_damping": "up",
+      "src": "Manual: 0 = mínimo amortecimento, 11 = máximo"
+    },
+    "hsc_r": {
+      "min": 0,
+      "max": 11,
+      "step": 1,
+      "more_damping": "up",
+      "src": "Manual: 0 = mínimo amortecimento, 11 = máximo"
+    },
+    "hsr_f": {
+      "min": 0,
+      "max": 11,
+      "step": 1,
+      "more_damping": "up",
+      "src": "Manual: 0 = mínimo amortecimento, 11 = máximo"
+    },
+    "hsr_r": {
+      "min": 0,
+      "max": 11,
+      "step": 1,
+      "more_damping": "up",
+      "src": "Manual: 0 = mínimo amortecimento, 11 = máximo"
+    },
+    "abs": {
+      "dry": [
+        1,
+        6
+      ],
+      "wet": [
+        7,
+        11
+      ],
+      "src": "Manual: 1-6 seco, 7-11 chuva",
+      "step": 1
+    },
+    "tc": {
+      "dry": [
+        1,
+        6
+      ],
+      "wet": [
+        7,
+        11
+      ],
+      "src": "Manual: 1-6 seco, 7-11 chuva",
+      "step": 1
+    },
+    "ride_height_lr": {
+      "min": 50.0,
+      "max": 95.0,
+      "unit": "mm",
+      "src": "Manual BMW M4 GT3 V3: altura traseira mínima legal 50,0 mm, máxima 95,0 mm; notas iRacing 2024 S3 (classe GT3): 'Minimum ride heights of exactly 50.0 mm are now accepted'. Sem alterações encontradas nas notas até 2027 S1 Patch 1."
+    }
+  },
+  "targets": {
+    "cross_weight_pct": {
+      "value": 50.0,
+      "src": "Manual: 50,0% é em geral o ideal em circuitos"
+    },
+    "max_downforce": {
+      "wing": 6,
+      "front_rh_mm": 35.0,
+      "rear_rh_mm": 80.0,
+      "tol_mm": 2.5,
+      "src": "Manual (Setup Tips): configuração de máximo apoio, alturas dinâmicas. Manual oficial do iRacing; confirmar na garagem do jogo (no Corvette o texto do jogo era mais recente que o manual)."
+    },
+    "min_drag": {
+      "wing": -2,
+      "front_rh_mm": 17.5,
+      "rear_rh_mm": 17.5,
+      "tol_mm": 2.5,
+      "src": "Manual (Setup Tips): configuração de arrasto mínimo. Manual oficial do iRacing; confirmar na garagem do jogo (no Corvette o texto do jogo era mais recente que o manual)."
+    },
+    "wing_equivalence": {
+      "front_rh_mm_per_wing": -1.5,
+      "rear_rh_mm_per_wing": 4.5,
+      "src": "Manual: asa +1 equilibra-se com a frente -1.5 mm OU a traseira +4.5 mm. Manual oficial do iRacing; confirmar na garagem do jogo (no Corvette o texto do jogo era mais recente que o manual)."
+    }
+  }
+}

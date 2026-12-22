@@ -20,16 +20,17 @@ alternativas), não uma previsão de décimas.
 
 from __future__ import annotations
 
-import json
 import math
-from dataclasses import dataclass, field
-from pathlib import Path
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from .diagnose import CLASSES, PHASES, PHASE_PT, THR, Diagnosis, Symptom, voltas_usadas
+from .diagnose import THR, Diagnosis, quentes, t975, voltas_usadas
 from .params import CORNER_PT, Param, diff, parse_value
-from .table import SetupTable, clicks_for_amount
+from .table import SetupTable, _mm, canon, clicks_for_amount, equivalencia
+
+# Ordem dos guias de setup: asa, alturas, molas, barras, diferencial e só no fim os amortecedores.
+ULTIMOS = ("lsc", "lsr", "hsc", "hsr")
 
 PROFILE = {"mec": {"lenta": 1.0, "media": 0.7, "rapida": 0.4},
            "aero": {"lenta": 0.1, "media": 0.5, "rapida": 1.0},
@@ -109,7 +110,7 @@ _r("wing_up", "wing", ("",), "+1 grau", "up", {"entrada": 0.3, "meio": 0.6, "sai
 _r("wing_down", "wing", ("",), "-1 grau", "down", {"entrada": -0.3, "meio": -0.6, "saida": -0.5}, "aero", {"arrasto": -1.0, "travagem": -0.2}, 2,
    why="menos asa leva o equilíbrio para a frente e dá velocidade de ponta", src="Manual p. 23: menos asa = mais sobreviragem, menos apoio, menos arrasto")
 _r("rh_f_down", "ride_height", ("lf", "rf"), "-1,5 mm", "down", {"entrada": -0.3, "meio": -0.6, "saida": -0.5}, "aero", {}, 2, amount_mm=-1.5,
-   why="frente mais baixa dá mais apoio à frente em velocidade", src="Manual p. 16 e 23: frente mais baixa = mais apoio à frente; -1,5 mm equivale a 1 grau de asa no equilíbrio")
+   why="frente mais baixa dá mais apoio à frente em velocidade", src="Manual p. 16 e 23: frente mais baixa = mais apoio à frente; menos mm = equilíbrio para a frente")
 _r("rh_f_up", "ride_height", ("lf", "rf"), "+1,5 mm", "up", {"entrada": 0.3, "meio": 0.6, "saida": 0.5}, "aero", {}, 2, amount_mm=1.5,
    why="frente mais alta tira apoio à frente em velocidade", src="Manual p. 16 e 23")
 _r("rh_r_down", "ride_height", ("lr", "rr"), "-5 mm", "down", {"entrada": 0.3, "meio": 0.6, "saida": 0.5}, "aero", {"travagem": 0.2}, 3, amount_mm=-5.0,
@@ -144,14 +145,11 @@ TITLES = {
     "lsr_r_more": "Mais extensão lenta atrás", "lsr_r_less": "Menos extensão lenta atrás",
     "hsc_less": "Menos compressão rápida (frente e trás)",
     "wing_up": "Asa traseira +1 grau", "wing_down": "Asa traseira -1 grau",
-    "rh_f_down": "Frente 1,5 mm mais baixa", "rh_f_up": "Frente 1,5 mm mais alta",
-    "rh_r_down": "Traseira 5 mm mais baixa", "rh_r_up": "Traseira 5 mm mais alta",
     "toe_f_out": "Mais divergência à frente", "toe_r_in": "Mais convergência atrás",
     "camber_f_more": "Mais cambagem negativa à frente",
     "spring_f_soft": "Molas dianteiras mais macias", "spring_r_soft": "Molas traseiras mais macias",
     "spring_r_stiff": "Molas traseiras mais rígidas",
 }
-GAIN = 0.3  # graus de resíduo por unidade de efeito (só para ordenar)
 
 
 @dataclass
@@ -166,17 +164,10 @@ class Suggestion:
 
     @property
     def title(self) -> str:
+        if self.remedy.amount_mm is not None:
+            mm = self.remedy.amount_mm
+            return f"{'Frente' if self.remedy.locs[0] == 'lf' else 'Traseira'} {_mm(abs(mm))} mm mais {'baixa' if mm < 0 else 'alta'}"
         return TITLES.get(self.remedy.key, self.remedy.key)
-
-
-def _axle_txt(locs):
-    if locs == ("f",) or locs == ("lf", "rf"):
-        return "dianteira" if locs == ("f",) else "dianteiras"
-    if locs == ("r",) or locs == ("lr", "rr"):
-        return "traseira" if locs == ("r",) else "traseiras"
-    if locs == ("f", "r"):
-        return "à frente e atrás"
-    return ""
 
 
 def _click_sign(rem: Remedy, spec: dict, base: str, pid: str) -> int | None:
@@ -220,14 +211,29 @@ def _f(x) -> float:
 
 def _extras_need(diag: Diagnosis) -> dict:
     need = {}
-    tr = diag.traction
-    if _f(tr.get("tc_median")) > 0.35:
+    tr, repete = diag.traction, getattr(diag, "repete", None) or {}
+    if repete.get("tracao", True) and _f(tr.get("tc_median")) > 0.35:
         need["tracao"] = min(1.0, tr["tc_median"])
-    if _f(diag.braking.get("entry_os_rate")) > 0.25:
+    if repete.get("travagem", True) and _f(diag.braking.get("entry_os_rate")) > 0.25:
         need["travagem"] = diag.braking["entry_os_rate"]
-    if diag.kerbs.get("available") and _f(diag.kerbs.get("upset_rate")) > 0.3:
+    if repete.get("corretores", True) and diag.kerbs.get("available") and _f(diag.kerbs.get("upset_rate")) > 0.3:
         need["corretores"] = diag.kerbs["upset_rate"]
     return need
+
+
+def _do_carro(rem: Remedy, table: SetupTable, present: list) -> Remedy | None:
+    """A mesma ação com os mm que valem 1 grau de asa neste carro. None se não se sabe quanto vale ou, a baixar, até onde o jogo deixa."""
+    if rem.amount_mm is None:
+        return rem
+    eq = equivalencia(table.spec)
+    if eq is None or (rem.sense == "down" and any(table.limites(p)[0] is None for p in present)):
+        return None
+    frente = rem.locs[0] == "lf"
+    mm = math.copysign(eq[0] if frente else eq[1], rem.amount_mm)
+    asa = "-1" if (mm < 0) == frente else "+1"  # frente mais baixa ou traseira mais alta: equilíbrio para a frente, como menos asa
+    return replace(rem, amount_mm=mm, action=f"{'+' if mm > 0 else '-'}{_mm(abs(mm))} mm",
+                   src=f"{'Frente' if frente else 'Traseira'} {'+' if mm > 0 else '-'}{_mm(abs(mm))} mm equivale a asa {asa} no equilíbrio. "
+                       + table.spec["targets"]["wing_equivalence"].get("src", ""))
 
 
 def rank_remedies(diag: Diagnosis, params: dict[str, Param], table: SetupTable, used: set | None = None) -> list[Suggestion]:
@@ -241,6 +247,9 @@ def rank_remedies(diag: Diagnosis, params: dict[str, Param], table: SetupTable, 
             pids = ["toe_front_f"]
         present = [params.get(pid) for pid in pids]
         if any(p is None or not p.adjustable for p in present):
+            continue
+        rem = _do_carro(rem, table, present)
+        if rem is None:
             continue
         score, targets, side = 0.0, [], []
         for (ph, cl), (sgn, w, sym) in cells.items():
@@ -298,7 +307,7 @@ def rank_remedies(diag: Diagnosis, params: dict[str, Param], table: SetupTable, 
         if used and rem.base in used:
             score *= 0.8
         out.append(Suggestion(rem, score, changes, targets, sorted(set(side))))
-    out.sort(key=lambda s: -s.score)
+    out.sort(key=lambda s: (s.remedy.base in ULTIMOS, -s.score))
     # uma sugestão por parâmetro base (a melhor)
     seen, uniq = set(), []
     for s in out:
@@ -346,7 +355,7 @@ def combine(diag: Diagnosis, sugg: list[Suggestion]) -> list[Suggestion]:
         feitos = {t.key for s in juntas for t in s.targets}
         melhor = None
         for c in sugg[1:]:
-            if c in juntas or c.remedy.rank > 2 or any(n is None for _, _, n, _ in c.changes):
+            if c in juntas or c.remedy.rank > 2 or c.remedy.base in ULTIMOS or any(n is None for _, _, n, _ in c.changes):
                 continue
             com = rems + [c.remedy]
             depois = pior(com)
@@ -402,11 +411,13 @@ def tyre_report(params: dict[str, Param], table: SetupTable) -> dict:
     for r in rows:
         name = CORNER_PT[r["c"]]
         cold = params.get(f"pressure_{r['c']}")
+        no_minimo = bool(table.spec.get("params", {}).get(canon(f"pressure_{r['c']}"), {}).get("seco_no_minimo"))
         if r["crown"] > 3:
             t, note = (table.target(cold, -1) if cold else (None, ""))
-            tips.append({"c": r["c"], "param": f"pressure_{r['c']}", "clicks": -1, "target": t, "note": note,
-                         "txt": f"Pneu {name}: o centro está {r['crown']:.0f} °C mais quente do que as bordas, sinal de pressão a mais. Baixa a pressão a frio 1 clique."})
-        elif r["crown"] < -3:
+            if note != "limite":  # no mínimo que o jogo aceita não há para onde baixar
+                tips.append({"c": r["c"], "param": f"pressure_{r['c']}", "clicks": -1, "target": t, "note": note,
+                             "txt": f"Pneu {name}: o centro está {r['crown']:.0f} °C mais quente do que as bordas, sinal de pressão a mais. Baixa a pressão a frio 1 clique."})
+        elif r["crown"] < -3 and not no_minimo:  # GT3 em seco: a pressão a frio fica no mínimo (ver ficheiro do carro)
             t, note = (table.target(cold, +1) if cold else (None, ""))
             tips.append({"c": r["c"], "param": f"pressure_{r['c']}", "clicks": 1, "target": t, "note": note,
                          "txt": f"Pneu {name}: o centro está {-r['crown']:.0f} °C mais frio do que as bordas, sinal de pressão a menos. Sobe a pressão a frio 1 clique."})
@@ -434,11 +445,9 @@ def car_checks(params: dict[str, Param], table: SetupTable, diag: Diagnosis) -> 
             pa, pb = params.get(f"{base}_{a}"), params.get(f"{base}_{b}")
             if pa and pb and pa.value.is_number and pb.value.is_number and pa.value.raw != pb.value.raw and base != "pressure":
                 out.append({"kind": "aviso", "txt": f"{pa.label}: esquerda {pa.value.raw} e direita {pb.value.raw} são diferentes. Em circuito o normal é igual dos dois lados; confirma se é de propósito.", "src": "Manual p. 18 (convergência traseira: manter esquerda = direita)"})
-    vmax = diag.speed.get("vmax_kmh") if diag else None
-    tb = t.get("downforce_by_top_speed_kmh")
-    if vmax and tb:
-        level = next(x["level"] for x in tb if vmax < x["max"])
-        out.append({"kind": "info", "txt": f"Velocidade máxima nesta pista: {vmax:.0f} km/h. Para este carro o manual indica: {level}.", "src": t.get("downforce_src", "")})
+    # O nível de apoio NÃO se decide pela tua velocidade máxima: com muita asa a velocidade baixa e a regra
+    # do manual (p. 22) mandava pôr ainda mais asa. Decide-se pelo tipo de pista (setup_completo.PERFIS)
+    # e pela velocidade de pilotos rápidos (arranque.referencia).
     gs = params.get("gear_stack")
     lim = diag.speed.get("limiter_s_per_lap") if diag else None
     if gs and lim is not None and math.isfinite(lim) and lim > 0.5:
@@ -472,7 +481,7 @@ def driver_tips(diag: Diagnosis) -> list[dict]:
 def _lap_stats(laps):
     """Tempo típico (mediana) das mesmas voltas que o diagnóstico usa."""
     ts = sorted(l.lap_time for l in voltas_usadas(laps))
-    if len(ts) < 3:
+    if len(ts) < 2 or len(quentes(laps)) < 2:  # só com os pneus frios não se compara
         return None
     arr = np.array(ts)
     med = float(np.median(arr))
@@ -500,6 +509,9 @@ def _zona(da, db, ph, cl):
     return (float(np.mean(difs)), math.sqrt(var) / len(difs)) if difs else None
 
 
+SEM_PROVA_S = 0.5  # com uma dúvida maior do que isto o teste ainda não diz nada, nem que a mudança não fez efeito
+
+
 def evaluate(before: dict, after: dict) -> dict:
     """before/after: {'params', 'laps', 'diag'}. Compara dois stints seguidos no mesmo carro e pista."""
     changes = diff(before["params"], after["params"])
@@ -509,10 +521,13 @@ def evaluate(before: dict, after: dict) -> dict:
         res["why"] = "O setup não mudou."
         return res
     if a is None or b is None:
-        res["why"] = "Faltam voltas válidas (mínimo 3 em cada stint, ideal 8)."
+        res["why"] = "Ainda não há voltas limpas dos dois lados, com os pneus quentes, para comparar."
+        res["poucos"] = True
         return res
     d = b["med"] - a["med"]
-    noise = max(0.05, 2 * math.hypot(a["se"], b["se"]))
+    gl = a["n"] + b["n"] - 2
+    noise = max(0.05, (t975(gl) if gl < 14 else 2.0) * math.hypot(a["se"], b["se"]))  # com poucas voltas só uma diferença grande conta
+    res["poucos"] = noise > SEM_PROVA_S
     res["delta"] = d
     res["noise"] = noise
     # comportamento: zonas que eram sintoma
@@ -569,6 +584,8 @@ def insistencia(history: list, table: SetupTable) -> tuple[int, int]:
     """(quantos testes seguidos, sentido) a puxar para o mesmo lado sem efeito que se consiga medir."""
     n, lado = 0, 0
     for ev in reversed(history or []):
+        if ev.get("poucos") and ev["verdict"] == "inconclusivo":
+            continue  # não chegou a ser testado
         s = _sentido(ev["changes"], table)
         if not s or (lado and s != lado) or ev["verdict"] != "inconclusivo":
             break
@@ -579,7 +596,18 @@ def insistencia(history: list, table: SetupTable) -> tuple[int, int]:
 MAX_INSISTE = 2
 
 
-def advise(diag: Diagnosis, params: dict[str, Param], table: SetupTable, history: list | None = None, arranque: list | None = None) -> dict:
+def _amort_medidos(sugg: list, amort: dict | None) -> list:
+    """Com os amortecedores medidos nas voltas (amortecedores.estado), só fica a mudança que a medida pede:
+    senão a app dizia "estão bem" num ecrã e "mexe na compressão" no outro."""
+    if not amort or not amort.get("linhas"):
+        return sugg
+    pede = {(m["pid"], m["para"]) for m in amort.get("mudar") or []}
+    return [s for s in sugg if s.remedy.base not in ULTIMOS
+            or any(tgt is not None and (p.pid, tgt.raw) in pede for p, tgt, _, _ in s.changes)]
+
+
+def advise(diag: Diagnosis, params: dict[str, Param], table: SetupTable, history: list | None = None, arranque: list | None = None,
+           amort: dict | None = None) -> dict:
     from .arranque import sem_choque
 
     tested = set()
@@ -587,13 +615,15 @@ def advise(diag: Diagnosis, params: dict[str, Param], table: SetupTable, history
         for pid, _, _ in h.get("changes", []):
             head, _, tail = pid.rpartition("_")
             tested.add(head if head and tail in ("lf", "rf", "lr", "rr", "f", "r") else pid)
-    sugg = sem_choque(rank_remedies(diag, params, table, tested), arranque or [])
+    sugg = _amort_medidos(sem_choque(rank_remedies(diag, params, table, tested), arranque or []), amort)
+    if not diag.symptoms and not diag.fugas and not _extras_need(diag):
+        sugg = []  # sem nada provado nas voltas não se mexe
     if diag.fugas:  # nada que solte a traseira, em fase nenhuma, enquanto ela foge
         sugg = [s for s in sugg if min(s.remedy.eff.values()) >= 0]
         if float(np.median([f["kmh"] for f in diag.fugas])) > 130:  # a esta velocidade é sobretudo falta de apoio atrás
             for s in sugg:
                 s.score *= 2.0 if s.remedy.profile == "aero" else 1.0
-            sugg.sort(key=lambda s: -s.score)
+            sugg.sort(key=lambda s: (s.remedy.base in ULTIMOS, -s.score))
     n, lado = insistencia(history, table)
     parado = None
     if not diag.fugas and n >= MAX_INSISTE and sugg and np.sign(sum(sugg[0].remedy.eff.values())) == lado:

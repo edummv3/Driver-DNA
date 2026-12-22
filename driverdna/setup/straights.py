@@ -12,8 +12,9 @@ E tem de separar a causa:
   saída da curva anterior.
 
 Para ser justo, a velocidade de todos (incluindo a tua) é calculada da mesma
-maneira: distância na volta ao longo do tempo. Passagens com outro carro
-logo à frente (aspiração) ficam de fora.
+maneira: distância na volta ao longo do tempo. Passagens em que houve outro carro
+logo à frente em qualquer parte da reta (vácuo) ficam de fora, mesmo que no
+fim da reta já o tenhas ultrapassado.
 """
 
 from __future__ import annotations
@@ -23,8 +24,10 @@ import math
 import numpy as np
 
 from ..storage import load_rivals
+from .table import compensa_menos_asa
 
 DRAFT_M = 120.0  # carro à frente a menos disto = em aspiração
+VACUO_S = 5.0  # a velocidade ganha no vácuo demora a perder-se: conta também o que houve nestes segundos antes
 ON_TRACK = 3
 
 
@@ -81,7 +84,8 @@ def _speed_from_dist(t, dist, L):
 
 
 def _metrics(t, D, v, straights, L):
-    """Para cada reta e cada volta coberta: (velocidade à saída da curva, máxima até ao fim, instante e local da máxima)."""
+    """Para cada reta e cada volta coberta: (velocidade à saída da curva, máxima até ao fim,
+    e o percurso até lá como lista de (instante, local), de 0,5 em 0,5 s)."""
     res = [[] for _ in straights]
     if len(D) < 5:
         return res
@@ -96,8 +100,43 @@ def _metrics(t, D, v, straights, L):
             if m_exit.sum() < 2 or m_end.sum() < 3:
                 continue
             i = np.where(m_end)[0][np.argmax(v[m_end])]
-            res[si].append((float(np.min(v[m_exit])), float(v[i]), float(t[i]), float(D[i] % L)))
+            res[si].append((float(np.min(v[m_exit])), float(v[i]), [(float(t[j]), float(D[j] % L)) for j in _de_meio_em_meio(t, int(np.where(m_end)[0][0]), i)]))
     return res
+
+
+def _de_meio_em_meio(t, i0, i1):
+    """Índices de i0 a i1, um a cada 0,5 s, com i1 sempre incluído."""
+    return sorted({int(np.searchsorted(t, x)) for x in np.arange(t[i0], t[i1], 0.5)} | {i1})
+
+
+def _distancia_a_frente(R, times, t0, d0, length, exclude=None) -> float:
+    """Menor distância (m) a um carro à frente no instante t0."""
+    i0, i1 = np.searchsorted(times, [t0 - 0.06, t0 + 0.06])
+    best = math.inf
+    for row in R[i0:i1]:
+        if exclude is not None and int(row[1]) == exclude:
+            continue
+        g = (row[2] - d0) % length
+        if 0 < g < best:
+            best = g
+    return best
+
+
+def vmax_sem_vacuo(laps, length: float) -> float | None:
+    """A tua velocidade máxima (km/h) sem ninguém à frente nos últimos segundos. None se apanhaste sempre vácuo."""
+    melhor = None
+    for l in laps:
+        t, d, v = l.data["t"], l.data["dist"], l.data["speed"]
+        limpo = np.ones(len(t), bool)
+        R = load_rivals(l) if length else None
+        if R is not None and len(R):
+            R = R[np.argsort(R[:, 0], kind="stable")]
+            for i in _de_meio_em_meio(t, 0, len(t) - 1):
+                if _distancia_a_frente(R, R[:, 0], t[i], d[i], length) < DRAFT_M:
+                    limpo &= ~((t >= t[i] - 0.5) & (t <= t[i] + VACUO_S))
+        if limpo.any():
+            melhor = max(melhor or 0.0, float(np.max(v[limpo])) * 3.6)
+    return melhor
 
 
 def _pieces(t, dist, L, max_gap=1.0):
@@ -128,17 +167,8 @@ def compare(laps, length: float, my_car: str) -> dict:
     R = R[np.argsort(R[:, 0], kind="stable")]
     times = R[:, 0]
 
-    def ahead_gap(t0, d0, exclude=None):
-        """Menor distância a um carro à frente no instante t0."""
-        i0, i1 = np.searchsorted(times, [t0 - 0.06, t0 + 0.06])
-        best = math.inf
-        for row in R[i0:i1]:
-            if exclude is not None and int(row[1]) == exclude:
-                continue
-            g = (row[2] - d0) % length
-            if 0 < g < best:
-                best = g
-        return best
+    def sem_vacuo(m, exclude=None):
+        return all(_distancia_a_frente(R, times, t0, d0, length, exclude) >= DRAFT_M for t0, d0 in m[2])
 
     # os meus valores, com o mesmo método (voltas seguidas juntas, para apanhar a reta da meta)
     ls = sorted(laps, key=lambda l: float(l.data["t"][0]))
@@ -149,7 +179,7 @@ def compare(laps, length: float, my_car: str) -> dict:
         v, D = _speed_from_dist(mt[seg], md[seg], length)
         for k, ms in enumerate(_metrics(mt[seg], D, v, straights, length)):
             for m in ms:
-                if ahead_gap(m[2], m[3]) >= DRAFT_M:
+                if sem_vacuo(m):
                     mine[k].append(m)
     # os outros, carro a carro
     rivals = {}
@@ -164,9 +194,11 @@ def compare(laps, length: float, my_car: str) -> dict:
             v, D = _speed_from_dist(t[seg], d[seg], length)
             for k, ms in enumerate(_metrics(t[seg], D, v, straights, length)):
                 for m in ms:
-                    if ahead_gap(m[2], m[3], exclude=ci) >= DRAFT_M:
+                    if sem_vacuo(m, ci):
                         vals[k].append(m)
         rivals[ci] = {"car": info.get("car", "?"), "vals": vals}
+    # os carros de outras classes dão vácuo, mas não servem de referência de velocidade
+    rivals = {ci: r for ci, r in rivals.items() if not drivers.get(str(ci), {}).get("outra_classe")}
     same_car = {ci: r for ci, r in rivals.items() if r["car"] == my_car}
     pool, pool_kind = (same_car, "mesmo carro") if len(same_car) >= 2 else (rivals, "mesma classe")
     out = []
@@ -228,9 +260,10 @@ def straight_advice(cmp: dict, params: dict, table, diag) -> list[dict]:
             tgt = table.target(gs, +1)[0] if gs else None
             txt += f" Bates no limitador {lim:.1f} s por volta: a caixa está curta" + (f"; passa de {gs.value.raw} para {tgt.text or tgt.raw}." if tgt else ".")
         else:
-            wing = params.get("wing")
+            wing, como = params.get("wing"), compensa_menos_asa(table.spec)
             txt += (" Não é a caixa (não bates no limitador). A causa provável é arrasto: asa ou rake a mais. "
-                    "Experimenta asa −1 grau e, para manter o equilíbrio, frente +1,5 mm ou traseira −5 mm (texto da garagem do iRacing).")
+                    "Experimenta asa −1 grau" + (f" e, para manter o equilíbrio, {como}." if como else
+                                                 ". Neste carro ainda não sei que altura compensa a asa."))
             if wing is not None:
                 txt += f" Asa atual: {wing.value.raw}."
         out.append({"kind": "sugestao", "txt": txt, "src": f"Referência: {cmp['n_cars']} carros ({cmp['pool']}) nesta sessão, sem passagens em aspiração."})

@@ -1,0 +1,148 @@
+{
+  "id": "aston_martin_vantage_gt3_evo",
+  "name": "Aston Martin Vantage GT3 EVO",
+  "match": [
+    "aston martin vantage gt3",
+    "vantage gt3 evo"
+  ],
+  "class": "GT3",
+  "wheelbase_m": 2.769,
+  "redline_rpm": 7000,
+  "manual": {
+    "title": "iRacing - Aston Martin Vantage GT3 EVO User Manual",
+    "url": "https://s100.iracing.com/wp-content/uploads/2026/01/Aston-Martin-GT3-Evo-V1.pdf"
+  },
+  "fonte": "Gerado a 21/12/2026 a partir do manual oficial. Os sentidos e limites vêm do manual; o que diz 'por confirmar' a app trata como desconhecido.",
+  "notes": [
+    "Os números de aerodinâmica deste manual são iguais aos do McLaren 720S (pode ser cópia no manual): confirmar na garagem antes de confiar.",
+    "Faltam para a sugestão de asa e alturas: targets.aero_model.ref (calculadora aerodinâmica do jogo) e a altura mínima de cada eixo (garagem)."
+  ],
+  "params": {
+    "arb_f": {
+      "min": 1,
+      "max": 8,
+      "step": 1,
+      "stiffer": "down",
+      "src": "Manual: 8 a mais macia, mais rígida ao descer até 1"
+    },
+    "arb_r": {
+      "min": 1,
+      "max": 8,
+      "step": 1,
+      "stiffer": "up",
+      "src": "Manual: 1 a mais macia, 8 a mais rígida"
+    },
+    "lsc_f": {
+      "min": 0,
+      "max": 18,
+      "step": 1,
+      "more_damping": "down",
+      "src": "Manual: 0 cliques = máximo amortecimento, 18 = mínimo"
+    },
+    "lsc_r": {
+      "min": 0,
+      "max": 18,
+      "step": 1,
+      "more_damping": "down",
+      "src": "Manual: 0 cliques = máximo amortecimento, 18 = mínimo"
+    },
+    "lsr_f": {
+      "min": 0,
+      "max": 18,
+      "step": 1,
+      "more_damping": "down",
+      "src": "Manual: 0 cliques = máximo amortecimento, 18 = mínimo"
+    },
+    "lsr_r": {
+      "min": 0,
+      "max": 18,
+      "step": 1,
+      "more_damping": "down",
+      "src": "Manual: 0 cliques = máximo amortecimento, 18 = mínimo"
+    },
+    "hsc_f": {
+      "min": 0,
+      "max": 18,
+      "step": 1,
+      "more_damping": "down",
+      "src": "Manual: 0 cliques = máximo amortecimento, 18 = mínimo"
+    },
+    "hsc_r": {
+      "min": 0,
+      "max": 18,
+      "step": 1,
+      "more_damping": "down",
+      "src": "Manual: 0 cliques = máximo amortecimento, 18 = mínimo"
+    },
+    "hsr_f": {
+      "min": 0,
+      "max": 18,
+      "step": 1,
+      "more_damping": "down",
+      "src": "Manual: 0 cliques = máximo amortecimento, 18 = mínimo"
+    },
+    "hsr_r": {
+      "min": 0,
+      "max": 18,
+      "step": 1,
+      "more_damping": "down",
+      "src": "Manual: 0 cliques = máximo amortecimento, 18 = mínimo"
+    },
+    "abs": {
+      "dry": [
+        1,
+        6
+      ],
+      "wet": [
+        7,
+        11
+      ],
+      "src": "Manual: 1-6 seco, 7-11 chuva; 0 desliga",
+      "step": 1
+    },
+    "tc": {
+      "dry": [
+        1,
+        6
+      ],
+      "wet": [
+        7,
+        11
+      ],
+      "src": "Manual: 1-6 seco, 7-11 chuva; 0 desliga",
+      "step": 1
+    },
+    "gear_stack": {
+      "options": [
+        "FIA",
+        "LeMans"
+      ],
+      "src": "Manual: FIA na maioria, LeMans em pistas muito rápidas"
+    }
+  },
+  "targets": {
+    "cross_weight_pct": {
+      "value": 50.0,
+      "src": "Manual: 50,0% é em geral o ideal em circuitos"
+    },
+    "max_downforce": {
+      "wing": 10.5,
+      "front_rh_mm": 35.0,
+      "rear_rh_mm": 70.0,
+      "tol_mm": 2.5,
+      "src": "Manual (Setup Tips): configuração de máximo apoio, alturas dinâmicas. Manual oficial do iRacing; confirmar na garagem do jogo (no Corvette o texto do jogo era mais recente que o manual)."
+    },
+    "min_drag": {
+      "wing": 0.5,
+      "front_rh_mm": 17.5,
+      "rear_rh_mm": 17.5,
+      "tol_mm": 2.5,
+      "src": "Manual (Setup Tips): configuração de arrasto mínimo. Manual oficial do iRacing; confirmar na garagem do jogo (no Corvette o texto do jogo era mais recente que o manual)."
+    },
+    "wing_equivalence": {
+      "front_rh_mm_per_wing": -1.5,
+      "rear_rh_mm_per_wing": 4.5,
+      "src": "Manual: asa +1 equilibra-se com a frente -1.5 mm OU a traseira +4.5 mm. Manual oficial do iRacing; confirmar na garagem do jogo (no Corvette o texto do jogo era mais recente que o manual)."
+    }
+  }
+}

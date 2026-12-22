@@ -1,0 +1,32 @@
+{
+  "fonte": "Manuais oficiais do iRacing dos GT3 (Setup Tips, tabela 'downforce trims'), iguais em Acura, Audi, BMW, Ferrari 296, Mustang, Lamborghini, McLaren e Mercedes; visto a 21/12/2026. Daytona: Low no Acura, Low/Medium nos outros.",
+  "classe": "GT3",
+  "pistas": {
+    "Autodromo Jose Carlos Pace": "alto/médio",
+    "Long Beach Street Circuit": "alto",
+    "Autodromo Nazionale Monza": "médio",
+    "Motorsports Arena Oschersleben": "alto",
+    "Brands Hatch Circuit": "alto",
+    "Mount Panorama Circuit": "alto/médio",
+    "Circuit de Barcelona Catalunya": "alto",
+    "Nürburgring Grand-Prix-Strecke": "alto",
+    "Circuit de Nevers Magny-Cours": "alto/médio",
+    "Okayama International Circuit": "alto",
+    "Circuit de Spa-Francorchamps": "médio",
+    "Road America": "alto/médio",
+    "Circuit des 24 Heures Du Mans": "médio",
+    "Road Atlanta": "alto/médio",
+    "Daytona International Speedway": "baixo",
+    "Sebring International Raceway": "alto",
+    "Detroit Grand Prix at Belle Isle": "alto",
+    "Silverstone Circuit": "alto/médio",
+    "Fuji International Speedway": "alto/médio",
+    "Sonoma Raceway": "alto",
+    "Hungaroring": "alto",
+    "Virginia International Raceway": "alto/médio",
+    "Indianapolis Motor Speedway": "médio",
+    "Watkins Glen International": "alto/médio",
+    "Lime Rock Park": "alto",
+    "WeatherTech Raceway at Laguna Seca": "alto"
+  }
+}
