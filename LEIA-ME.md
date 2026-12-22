@@ -6,17 +6,21 @@ Os limiares das competências são provisórios e vão ser afinados com voltas r
 
 ## A app (a forma mais simples)
 
-A app serve para uma coisa: chegar a um bom setup, com qualquer carro e pista. Tem cinco ecrãs:
+A app serve para uma coisa: chegar a um bom setup, com qualquer carro e pista.
+
+**Um setup é um carro, uma pista e um tipo** (qualificação, corrida ou endurance). A app abre na lista dos teus setups: retomas um com um toque, ou começas outro e dizes para que é. O carro e a pista vêm do iRacing. Podes ter um setup de cada tipo no mesmo carro e pista, e as voltas e os testes de um nunca se misturam com os do outro. As voltas novas contam para o setup que abriste por último nesse carro e pista. As voltas gravadas antes de haver tipos ficam no primeiro tipo que escolheres.
+
+A cor diz sempre o tipo: roxo é qualificação, verde é corrida, laranja é endurance. Cada setup tem cinco ecrãs:
 
 | Ecrã | O que mostra |
 | --- | --- |
-| **Agora** | O que mudar já na garagem: onde está, de que valor para que valor, para que serve e porquê. As peças a mudar aparecem acesas no desenho do carro |
+| **O que mudar** | O que mudar já na garagem: onde está, de que valor para que valor, para que serve e porquê. As peças a mudar aparecem acesas no desenho do carro |
 | **Folha de setup** | O setup inteiro, pela ordem e com os nomes da garagem do jogo. As linhas a mudar estão pintadas |
 | **Afinar** | Escolhes o que sentes em pista e a app diz o que mudar por causa disso |
 | **O carro** | Equilíbrio curva a curva, pneus, alturas reais e velocidade nas retas |
 | **Testes** | O que cada setup fez ao teu tempo |
 
-Azul é sempre a frente do carro e laranja a traseira. O relatório atualiza-se sozinho quando há voltas novas ou mudas o setup. Num carro ou numa pista novos a app mostra logo a folha e diz, em "O que a app ainda não sabe", o que lhe falta.
+Nos gráficos do ecrã O carro, azul é a frente e rosa a traseira. O setup atualiza-se sozinho quando há voltas novas ou mudas o setup. Num carro ou numa pista novos a app mostra logo a folha e diz, em "O que a app ainda não sabe", o que lhe falta.
 
 Duplo clique no atalho **Driver DNA** do ambiente de trabalho. Tudo está na mesma janela e a app **grava sozinha**: sempre que estás em pista, cada volta completa fica guardada, sem botão. Fechar a janela não pára a gravação, e a app arranca sozinha com o Windows (atalho em `shell:startup`; apaga-o para deixar de arrancar). O atalho do ambiente de trabalho volta a abrir a janela. Não é preciso calibrar nada: a app aprende os saltos sozinha quando mudas um parâmetro de cada vez. Os ficheiros `.bat` descritos abaixo continuam a funcionar, mas não são precisos. Não uses a app e o `gravar.bat` ao mesmo tempo: as voltas ficavam gravadas a dobrar. Se algo falhar, os pormenores ficam em `driver-dna.log`.
 
@@ -67,7 +71,7 @@ Sem isto a app sugere na mesma, mas nos parâmetros sem salto conhecido diz só 
 
 Para ver um exemplo sem conduzir: **`setup-demo.bat`** (Corvette e piloto virtuais; o relatório avisa que os dados são simulados).
 
-**Antes de saíres para a pista (novo)**: mal a app se liga ao iRacing e sabe o carro, a pista e o tempo, o ecrã **Agora** mostra o que mudar já no setup. Usa a referência mais recente de pilotos rápidos para esse carro e pista (`driverdna/setup/referencias.json`, atualizado pela pesquisa diária: tempo, velocidade de ponta, nível de apoio, pressões a quente e as condições em que foi feito), as condições de agora e os pneus do teu último stint. Exemplos: asa perto do máximo numa pista de pouco apoio, cambagem a mais pelas temperaturas dos pneus, pneus e ABS/TC de chuva. Também diz o tempo de referência corrigido para a temperatura da pista de agora (estimativa: 0,02 a 0,035 s por volta por cada °C a mais).
+**Antes de saíres para a pista (novo)**: mal a app se liga ao iRacing e sabe o carro, a pista e o tempo, o ecrã **O que mudar** mostra o que mudar já no setup. Usa a referência mais recente de pilotos rápidos para esse carro e pista (`driverdna/setup/referencias.json`, atualizado pela pesquisa diária: tempo, velocidade de ponta, nível de apoio, pressões a quente e as condições em que foi feito), as condições de agora e os pneus do teu último stint. Exemplos: asa perto do máximo numa pista de pouco apoio, cambagem a mais pelas temperaturas dos pneus, pneus e ABS/TC de chuva. Também diz o tempo de referência corrigido para a temperatura da pista de agora (estimativa: 0,02 a 0,035 s por volta por cada °C a mais).
 
 **Comparação com os outros carros**: numa sessão com outros carros da tua classe (treino aberto, qualificação, corrida), o gravador regista onde está cada carro e a app mede a velocidade de todos nas retas, sem contar passagens em aspiração. Se sais da curva igual e chegas ao fim da reta mais lento, é o setup (asa, rake ou caixa). Se já sais mais lento, é a saída da curva. Compara primeiro com carros iguais ao teu; se não houver pelo menos 2, com a classe (atenção: o BoP dá velocidades diferentes a carros diferentes).
 
@@ -143,6 +147,6 @@ python -m pytest tests
 - `driverdna/report.py` — relatório de condução (HTML)
 - `driverdna/app.py`, `driverdna/janela.html` — a janela da app
 - `driverdna/setup/report.py` — os cinco ecrãs do setup
-- `driverdna/ui/` — desenho do carro, estilo e letra Archivo (licença OFL incluída)
+- `driverdna/ui/` — desenho do carro, estilo e letra Saira (licença OFL incluída)
 - `driverdna/setup/cars/` — um ficheiro por carro, tirado do manual oficial
 - `driverdna/demo.py` — piloto virtual para testes

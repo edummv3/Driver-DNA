@@ -25,9 +25,9 @@ from pathlib import Path
 from . import referencia
 from .garage61 import Erro61, Garage61
 from .live import Ligacao, resumo
+from .pistas import curto
 from .setup import objetivo
 from .setup.report import documento, estilo
-from .ui.carro import desenha
 
 AQUI = Path(__file__).resolve().parent
 BASE = AQUI.parent
@@ -35,8 +35,8 @@ TITULO = "Driver DNA"
 SEM_JANELA = 0x08000000  # CREATE_NO_WINDOW
 COMANDOS = {"setup": "setup", "exemplo": "setup-demo"}
 BAIXA_PRIORIDADE = 0x00004000  # BELOW_NORMAL_PRIORITY_CLASS: o relatório nunca tira tempo ao simulador
-# O relatório também abre sozinho no browser; dentro da app o topo e os avisos são os da janela.
-NA_APP = "<style>.topo,.avisos{display:none}</style></head>"
+# O relatório também abre sozinho no browser; dentro da app os avisos são os da janela.
+NA_APP = "<style>.avisos{display:none}</style></head>"
 
 
 class App:
@@ -51,6 +51,7 @@ class App:
         self._trinco = threading.Lock()
         self.parar = threading.Event()  # só o pedido 'sair' fecha a app; fechar a janela não pára a gravação
         self._vistas, self._res, self._ultima = -1, {}, 0.0
+        self._ficha = (0, {})  # (hora, o que o relatório diz de cada setup)
         self._feito_para = None  # os dados que já tentou pôr no relatório: com o mesmo erro não insiste
 
     def _relatorio(self, tipo: str) -> dict:
@@ -86,12 +87,50 @@ class App:
         self._atualiza_sozinho()
         vivo = lig.arranque if lig.estado != "fechado" else {}
         chave = f"{vivo['carro']}|{vivo['pista']}" if vivo.get("pista") else ""
+        tipo = objetivo.ativo(self.dados, vivo["carro"], vivo["pista"]) if chave else ""
+        setups = self._setups(r["setups"])
+        com_voltas = any(s["voltas"] and s["chave"] == f"{chave}|{tipo}" for s in setups)
         return {"estado": lig.estado, "gravar": lig.gravar, "erro": lig.erro,
                 "total": r["total"], "com_setup": r["com_setup"], "seguidas": r["seguidas"], "carro": r["carro"], "pista": r["pista"],
                 "ultimas": [{"tempo": m["lap_time"], "limpa": bool(m.get("valid")), "motivo": m.get("motivo", "")} for m in r["ultimas"]],
-                "vivo": chave, "avisos": vivo.get("avisos", []),
-                "novo": hash(json.dumps([chave, lig.leitura, vivo.get("completo"), vivo["mudancas"], vivo.get("avisos")], default=str)) % 10**9 + 1 if chave and chave not in r["sessoes"] else 0,
+                "vivo": chave, "vivo_tipo": tipo, "setups": setups, "sitios": self._sitios(setups, vivo if chave else None), "avisos": vivo.get("avisos", []),
+                "novo": hash(json.dumps([chave, tipo, lig.leitura, vivo.get("completo"), vivo["mudancas"], vivo.get("avisos")], default=str)) % 10**9 + 1 if chave and not com_voltas and lig.novo.get("tipo", "") == tipo else 0,
                 "ocupado": self.ocupado, "falhou": self.falhou, "relatorios": {t: self._relatorio(t) for t in COMANDOS}}
+
+    def _setups(self, lista: list) -> list[dict]:
+        """Os setups com voltas, mais os que foram abertos e ainda não as têm, com o que o relatório diz de cada um."""
+        f = self.ficheiros["setup"].with_suffix(".json")
+        m = f.stat().st_mtime_ns if f.exists() else 0
+        if m != self._ficha[0]:
+            try:
+                self._ficha = (m, json.loads(f.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                self._ficha = (0, {})
+        ficha = self._ficha[1]
+        lista, tem = [dict(s) for s in lista], {s["chave"] for s in lista}
+        lista += [{"chave": f"{c}|{p}|{t}", "carro": c, "pista": p, "tipo": t, "voltas": 0, "melhor": None, "quando": ""}
+                  for c, p, t in objetivo.abertos(self.dados) if f"{c}|{p}|{t}" not in tem]
+        mapas = {k.split("|")[1]: x["mapa"] for k, x in ficha.items() if x.get("mapa")}
+        for s in lista:
+            x = ficha.get(s["chave"])
+            s["feito"] = x is not None
+            s["estado"] = x["estado"] if x else "A preparar" if s["voltas"] else "Ainda sem voltas"
+            s["mapa"] = mapas.get(s["pista"])
+            s["nome"], s["tracado"] = curto(s["pista"])
+            s["para"] = objetivo.ler(self.dados, s["carro"], s["pista"], s["tipo"])["nome"]
+        return lista
+
+    def _sitios(self, setups: list, vivo: dict | None) -> list[dict]:
+        """Os carros e pistas onde se pode começar um setup: onde estás agora e aqueles de que já há voltas."""
+        out: dict = {}
+        for c, p in ([(vivo["carro"], vivo["pista"])] if vivo else []) + [(s["carro"], s["pista"]) for s in setups]:
+            if (c, p) in out:
+                continue
+            o, aqui = objetivo.ler(self.dados, c, p), [s for s in setups if (s["carro"], s["pista"]) == (c, p)]
+            nome, tracado = curto(p)
+            out[(c, p)] = {"chave": f"{c}|{p}", "carro": c, "pista": p, "nome": nome, "tracado": tracado, "tipos": [s["tipo"] for s in aqui if s["tipo"]],
+                           "por_escolher": sum(s["voltas"] for s in aqui if not s["tipo"]), "sugere": o["sugere"], "sugere_tipo": o["sugere_tipo"], "corrida_jogo": o["corrida_jogo"]}
+        return list(out.values())
 
     def pedir(self, rota: str) -> bool:
         if rota == "sair":
@@ -118,7 +157,10 @@ class App:
                 self.g61.desligar()
             elif rota == "objetivo":
                 objetivo.escolher(self.dados, p["carro"], p["pista"], p["tipo"])
-                self.lig.refaz()
+                self._outro_setup()
+            elif rota == "abrir":
+                objetivo.abrir(self.dados, p["carro"], p["pista"], p["tipo"])
+                self._outro_setup()
             elif rota == "referencia/tirar":
                 referencia.tirar(self.dados, p["carro"], p["pista"])
             else:
@@ -129,6 +171,10 @@ class App:
         except (ValueError, KeyError, TypeError, AttributeError, OSError):
             traceback.print_exc()
             return {"erro": "Não consegui guardar."}
+
+    def _outro_setup(self):
+        self._vistas = -1  # as voltas antigas podem ter passado a ser deste setup
+        self.lig.refaz()
 
     def _gera(self, tipo: str):
         inicio, ok = time.time(), False
@@ -174,10 +220,10 @@ def servidor(app: App) -> tuple[ThreadingHTTPServer, str]:
             if rota is None:
                 return
             if rota == "":
-                html = (AQUI / "janela.html").read_text(encoding="utf-8").replace("/*ESTILO*/", estilo("archivo.woff2")).replace("<!--CARRO-->", desenha())
+                html = (AQUI / "janela.html").read_text(encoding="utf-8").replace("/*ESTILO*/", estilo("saira.woff2"))
                 self._envia(html.encode("utf-8"), "text/html; charset=utf-8")
-            elif rota == "archivo.woff2":
-                self._envia((AQUI / "ui" / "archivo.woff2").read_bytes(), "font/woff2")
+            elif rota == "saira.woff2":
+                self._envia((AQUI / "ui" / "saira.woff2").read_bytes(), "font/woff2")
             elif rota == "r/novo" and app.lig.novo:
                 self._envia(documento([app.lig.novo]).replace("</head>", NA_APP, 1).encode("utf-8"), "text/html; charset=utf-8")
             elif rota == "estado":
@@ -196,7 +242,7 @@ def servidor(app: App) -> tuple[ThreadingHTTPServer, str]:
             rota = self._rota()
             if rota is None:
                 return
-            if rota in ("objetivo", "referencia", "referencia/tirar", "garage61/ligar", "garage61/testar", "garage61/desligar"):
+            if rota in ("objetivo", "abrir", "referencia", "referencia/tirar", "garage61/ligar", "garage61/testar", "garage61/desligar"):
                 n = int(self.headers.get("Content-Length") or 0)
                 if n > referencia.MAX_BYTES:
                     self.close_connection = True

@@ -1,4 +1,4 @@
-"""Para que é o setup: qualificação, corrida ou endurance.
+"""Para que é o setup: qualificação, corrida ou endurance. Cada tipo é um setup à parte.
 
 É o piloto que escolhe. O iRacing só sugere: numa corrida (também no treino e no aquecimento dessa
 corrida) o jogo dá a duração; num treino livre ou num teste não diz para que corrida é o treino.
@@ -61,21 +61,26 @@ def ficheiro(root: Path) -> Path:
     return Path(root) / "setup" / "objetivo.json"
 
 
-def _tudo(root: Path) -> dict:
+def _ativos(root: Path) -> Path:
+    return Path(root) / "setup" / "ativo.json"
+
+
+def _le(f: Path) -> dict:
     try:
-        d = json.loads(ficheiro(root).read_text(encoding="utf-8"))
+        d = json.loads(f.read_text(encoding="utf-8"))
         return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
 
 
-def _guarda(root: Path, parte: str, chave: str, valor: dict | None):
+def _muda(f: Path, altera):
+    """Aplica altera(d) ao ficheiro; só o escreve se alguma coisa mudou, porque a hora dele refaz o relatório."""
     with _trinco:
-        d = _tudo(root)
-        if d.get(parte, {}).get(chave) == valor:
+        d = _le(f)
+        antes = json.dumps(d, sort_keys=True)
+        altera(d)
+        if json.dumps(d, sort_keys=True) == antes:
             return
-        d.setdefault(parte, {})[chave] = valor
-        f = ficheiro(root)
         f.parent.mkdir(parents=True, exist_ok=True)
         tmp = f.with_suffix(".tmp")
         tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -83,30 +88,105 @@ def _guarda(root: Path, parte: str, chave: str, valor: dict | None):
 
 
 def guarda_jogo(root: Path, car: str, track: str, jogo: dict):
-    _guarda(root, "jogo", f"{car}|{track}", jogo)
+    _muda(ficheiro(root), lambda d: d.setdefault("jogo", {}).update({f"{car}|{track}": jogo}))
 
 
+# Um setup é um carro, uma pista e um tipo. Em objetivo.json:
+#   setups   {carro|pista: {tipo: duração}}  os que o piloto começou
+#   antigas  {carro|pista: tipo}             a que setup pertencem as voltas gravadas antes de haver tipo
+#   garagem  {carro: [pista, tipo]}          de que setup é o último que se leu na garagem
+# Em ativo.json, o tipo aberto em cada carro e pista: é para esse que contam as voltas novas.
 def escolher(root: Path, car: str, track: str, tipo: str):
-    """'sessao' = a corrida que o iRacing indica, com a duração dela. Vazio = ainda por escolher."""
+    """Começa um setup deste tipo e abre-o. 'sessao' = a corrida que o iRacing indica, com a duração dela.
+    Vazio = nenhum aberto."""
     if tipo and tipo != "sessao" and tipo not in TIPOS:
         raise ValueError(tipo)
-    esc = {"tipo": tipo, "minutos": 60.0 if tipo == "corrida" else None, "voltas": None, "sessao": False} if tipo else None
+    chave, antes = f"{car}|{track}", ativo(root, car, track)
+    esc = {"minutos": 60.0 if tipo == "corrida" else None, "voltas": None, "sessao": False}
     if tipo == "sessao":
-        jogo = _tudo(root).get("jogo", {}).get(f"{car}|{track}") or {}
+        jogo = _le(ficheiro(root)).get("jogo", {}).get(chave) or {}
         if not jogo.get("tipo"):
             raise ValueError("o iRacing não indica nenhuma corrida")
-        esc = {"tipo": jogo["tipo"], "minutos": jogo["minutos"], "voltas": jogo["voltas"], "sessao": True}
-    _guarda(root, "escolha", f"{car}|{track}", esc)
+        tipo, esc = jogo["tipo"], {"minutos": jogo["minutos"], "voltas": jogo["voltas"], "sessao": True}
+    if tipo:
+        def comeca(d):
+            d.setdefault("setups", {}).setdefault(chave, {})[tipo] = esc
+            d.setdefault("antigas", {}).setdefault(chave, antes or tipo)
+
+        _muda(ficheiro(root), comeca)
+    _muda(_ativos(root), lambda d: d.update({chave: tipo}))
 
 
-def ler(root: Path | None, car: str, track: str) -> dict:
-    """O que o piloto escolheu ('tipo' vazio se ainda não escolheu) e o que o iRacing sugere ('sugere')."""
-    d = _tudo(root) if root is not None else {}
-    jogo = d.get("jogo", {}).get(f"{car}|{track}") or {}
-    esc = d.get("escolha", {}).get(f"{car}|{track}") or {}
+def abrir(root: Path, car: str, track: str, tipo: str):
+    """Volta a um setup já começado, sem lhe mexer na duração."""
+    d, chave = _le(ficheiro(root)), f"{car}|{track}"
+    if tipo not in (d.get("setups", {}).get(chave) or {}):
+        antigo = d.get("escolha", {}).get(chave) or {}  # versão anterior: a corrida do jogo guarda a duração que tinha
+        if antigo.get("tipo") != tipo:
+            return escolher(root, car, track, tipo)
+        esc = {k: antigo.get(k) for k in ("minutos", "voltas", "sessao")}
+
+        def passa(d):
+            d.setdefault("setups", {}).setdefault(chave, {})[tipo] = esc
+            d.setdefault("antigas", {}).setdefault(chave, tipo)
+
+        _muda(ficheiro(root), passa)
+    _muda(_ativos(root), lambda d: d.update({f"{car}|{track}": tipo}))
+
+
+def ativo(root: Path, car: str, track: str) -> str:
+    chave, d = f"{car}|{track}", _le(_ativos(root))
+    if chave in d:
+        return d[chave]
+    return (_le(ficheiro(root)).get("escolha", {}).get(chave) or {}).get("tipo", "")  # versão anterior
+
+
+def abertos(root: Path) -> list[tuple[str, str, str]]:
+    """[(carro, pista, tipo)] abertos em cada carro e pista, tenham ou não voltas."""
+    return [(*k.split("|", 1), t) for k, t in _le(_ativos(root)).items() if t]
+
+
+def na_garagem(root: Path, car: str, track: str):
+    """O setup lido na garagem é o do tipo aberto nesta pista: nenhum outro setup deste carro o deve usar."""
+    _muda(ficheiro(root), lambda d: d.setdefault("garagem", {}).update({car: [track, ativo(root, car, track)]}))
+
+
+def e_da_garagem(root: Path, car: str, track: str, tipo: str) -> bool:
+    g = _le(ficheiro(root)).get("garagem", {}).get(car)
+    return g is None or g == [track, tipo]
+
+
+def tipo_das_voltas(root: Path):
+    """meta -> tipo do setup a que a volta pertence ('' se ainda ninguém escolheu)."""
+    antigas = _le(ficheiro(root)).get("antigas", {})
+
+    def tipo(meta: dict) -> str:
+        car, track = meta.get("car", "?"), meta.get("track", "?")
+        return meta.get("objetivo") or antigas.get(f"{car}|{track}") or ativo(root, car, track)
+
+    return tipo
+
+
+def separa(root: Path, laps) -> dict:
+    """{(carro, pista, tipo): voltas}. Setups de tipos diferentes nunca partilham testes nem conclusões."""
+    tipo, out = tipo_das_voltas(root), {}
+    for l in laps:
+        out.setdefault((l.meta.get("car", "?"), l.meta.get("track", "?"), tipo(l.meta)), []).append(l)
+    return out
+
+
+def ler(root: Path | None, car: str, track: str, tipo: str | None = None) -> dict:
+    """Um setup deste carro e pista (sem 'tipo', o que está aberto; vazio se ainda não há) e o que o iRacing sugere."""
+    d, chave = _le(ficheiro(root)) if root is not None else {}, f"{car}|{track}"
+    jogo = d.get("jogo", {}).get(chave) or {}
+    if tipo is None:
+        tipo = ativo(root, car, track) if root is not None else ""
+    antigo = d.get("escolha", {}).get(chave) or {}
+    esc = d.get("setups", {}).get(chave, {}).get(tipo) or (antigo if antigo.get("tipo") == tipo else {})
     sugere = "Qualificação" if jogo.get("em_quali") else nome(jogo.get("tipo", ""), jogo.get("minutos"), jogo.get("voltas"))
-    out = {"tipo": esc.get("tipo", ""), "minutos": esc.get("minutos"), "voltas": esc.get("voltas"), "da_sessao": bool(esc.get("sessao")),
+    out = {"tipo": tipo, "minutos": esc.get("minutos"), "voltas": esc.get("voltas"), "da_sessao": bool(esc.get("sessao")),
            "voltas_quali": jogo.get("voltas_quali"), "tanque_l": jogo.get("tanque_l"), "sugere": sugere,
+           "sugere_tipo": "qualificacao" if jogo.get("em_quali") else jogo.get("tipo", ""),
            "corrida_jogo": nome(jogo.get("tipo", ""), jogo.get("minutos"), jogo.get("voltas"))}
     out["nome"] = nome(out["tipo"], out["minutos"], out["voltas"])
     return out

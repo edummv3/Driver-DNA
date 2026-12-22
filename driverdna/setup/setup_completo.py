@@ -791,10 +791,11 @@ def _nao_sei(table, pf, exemplos, med, manual=None) -> list[str]:
     return out
 
 
-def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, refs=None, aero: dict | None = None) -> dict:
+def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, refs=None, aero: dict | None = None, tipo: str | None = None) -> dict:
     """A folha de setup completa. params = setup atual (com temperaturas do último stint, se houver).
 
-    aero = decisão de alturas.conjunto; sem medições deste setup, a asa vem do perfil da pista."""
+    aero = decisão de alturas.conjunto; sem medições deste setup, a asa vem do perfil da pista.
+    tipo = de que setup deste carro e pista (objetivo.TIPOS); sem ele, o que está aberto na app."""
     from .arranque import referencia, tempo_esperado
 
     cond = dict(cond or {})
@@ -861,7 +862,7 @@ def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, re
         aplica_alvo(folha, params, alvo)
     _com_exemplos(folha, params, exemplos)
     raiz = Path(table.path).parent.parent.parent if getattr(table, "path", None) is not None else None
-    obj = objetivo.plano(objetivo.ler(raiz, car, track), stints, params, last, bool(cond.get("wet")))
+    obj = objetivo.plano(objetivo.ler(raiz, car, track, tipo), stints, params, last, bool(cond.get("wet")))
     folha.sort(key=lambda it: ORDEM_TEMAS.index(it["tema"]) if it["tema"] in ORDEM_TEMAS else 99)
     mudancas = [it for it in folha if it["muda"]]
     tempo = tempo_esperado(ref, cond) if ref and cond else None

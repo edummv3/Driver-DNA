@@ -1,26 +1,29 @@
-// Separadores do relatório. Dentro da app, a barra de cima chama ir('folha'); fora dela, o relatório tem a sua.
+// Cada setup tem a sua faixa e os seus separadores. Dentro da app só se vê o que está aberto (window.sessao).
 (() => {
   const todos = (s, r = document) => [...r.querySelectorAll(s)];
   const marca = (bs, b) => bs.forEach(x => x.setAttribute('aria-selected', x === b));
   const ANTIGOS = {setup: 'folha', pista: 'agora', conducao: 'agora'};  // nomes dos ecrãs da versão anterior
   window.ir = q => {
     q = ANTIGOS[q] || q;
-    if (!todos('.sessao:not([hidden]) > [data-ecra]').some(e => e.dataset.ecra === q)) q = 'agora';
+    if (!todos('.sessao:not([hidden]) [data-ecra]').some(e => e.dataset.ecra === q)) q = 'agora';
     todos('[data-ecra]').forEach(e => e.hidden = e.dataset.ecra !== q);
-    marca(todos('.seps button'), todos('.seps button').find(b => b.dataset.ir === q));
+    todos('.seps button').forEach(b => b.setAttribute('aria-selected', b.dataset.ir === q));
     history.replaceState(null, '', '#' + q);
     scrollTo(0, 0);
     if (parent !== window && parent.ecraDoRelatorio) parent.ecraDoRelatorio(q);
   };
-  // chave: "carro|pista"; mostra essa sessão se existir
+  // chave: "carro|pista|tipo"; mostra esse setup se existir
   window.sessao = chave => {
     const s = todos('.sessao').find(x => x.dataset.chave === chave);
     if (!s) return false;
     todos('.sessao').forEach(x => x.hidden = x !== s);
-    todos('.contexto select:not([data-objetivo])').forEach(x => x.value = chave);
+    todos('[data-sessao]').forEach(x => x.value = chave);
     return true;
   };
+  // o que se passa em pista, dito pela app
+  window.vivo = (txt, erro) => todos('[data-vivo]').forEach(p => { if (p.textContent !== txt) p.textContent = txt; p.classList.toggle('erro', !!erro); });
   document.addEventListener('click', e => {
+    if (e.target.closest('[data-todos]')) return parent.todosOsSetups();
     const b = e.target.closest('[data-ir]');
     if (b) return ir(b.dataset.ir);
     const t = e.target.closest('[data-abre]');
@@ -29,20 +32,9 @@
     marca([...grupo.children], t);
     todos('[data-painel]', raiz).forEach(p => p.hidden = p.dataset.painel !== t.dataset.abre);
   });
-  document.addEventListener('change', e => { if (e.target.matches('.contexto select:not([data-objetivo])')) sessao(e.target.value); });
+  document.addEventListener('change', e => { if (e.target.matches('[data-sessao]')) sessao(e.target.value); });
   // Volta de outro piloto: só dentro da app, porque é ela que guarda o ficheiro.
   if (parent !== window) { todos('[data-so-app]').forEach(e => e.hidden = false); todos('[data-so-ficheiro]').forEach(e => e.hidden = true); }
-  // Para que é o setup: a app guarda e refaz o relatório sozinha.
-  document.addEventListener('change', async e => {
-    const s = e.target;
-    if (!s.matches('[data-objetivo]')) return;
-    const msg = s.closest('.contexto').querySelector('[data-obj-msg]');
-    msg.className = 'calmo'; msg.textContent = 'A atualizar...';
-    try {
-      const r = await (await fetch('../objetivo', {method: 'POST', body: JSON.stringify({carro: s.dataset.carro, pista: s.dataset.pista, tipo: s.value})})).json();
-      if (r.erro) throw 0;
-    } catch { msg.className = 'mau'; msg.textContent = 'Não consegui guardar. Tenta outra vez.'; }
-  });
   const envia = async (el, rota, corpo) => {
     const msg = el.closest('details').querySelector('[data-ref-msg]');
     msg.textContent = 'A guardar...';

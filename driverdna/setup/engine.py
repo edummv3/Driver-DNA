@@ -9,7 +9,7 @@ from pathlib import Path
 from .advisor import advise, evaluate
 from .arranque import plano
 from .diagnose import analyse_stint, anuladas, centros, despistes, fit_steer, junta_anuladas, junta_despistes
-from .objetivo import diferenca, evolucao
+from .objetivo import diferenca, e_da_garagem, evolucao, separa
 from .params import from_raw_dict
 from .table import SetupTable
 
@@ -128,9 +128,11 @@ def aero_medida(table, car: str, track: str, stints: list, pastas=None):
 
 
 def run(laps, root: Path, pastas=None) -> list[dict]:
-    """Uma análise por carro + pista, com o stint mais recente e o histórico de testes."""
+    """Uma análise por setup (carro, pista e tipo), com o stint mais recente e o histórico de testes."""
     results = []
-    for (car, track), stints in build_stints(laps).items():
+    for (car, track, tipo), voltas in separa(root, [l for l in laps if l.meta.get("setup")]).items():
+        stints = build_stints(voltas)[(car, track)]
+        da_garagem = e_da_garagem(root, car, track, tipo)  # senão o que está na garagem é de outro setup deste carro
         table = SetupTable(root, car)
         analisa(stints, table, root)
         history = []
@@ -144,7 +146,9 @@ def run(laps, root: Path, pastas=None) -> list[dict]:
         last = next((s for s in reversed(stints) if s.diag is not None), None)
         fugas = despistes(stints[-1].laps)
         # com a traseira a fugir conta o setup em que ela foge, mesmo sem voltas limpas para o medir
-        latest_setup = _latest_setup(root, table, last.params if last and len(fugas) < 2 else stints[-1].params)
+        latest_setup = last.params if last and len(fugas) < 2 else stints[-1].params
+        if da_garagem:
+            latest_setup = _latest_setup(root, table, latest_setup)
         arranque = plano(car, track, last.cond if last else {}, latest_setup, table)
         if last:
             junta_despistes(last.diag, fugas, len(stints[-1].laps))
@@ -179,7 +183,7 @@ def run(laps, root: Path, pastas=None) -> list[dict]:
             valid = [l for l in last.laps if l.meta.get("valid", True)]
             straight = compare(valid, last.laps[0].meta.get("track_length", 0), car)
             adv["checks"] = straight_advice(straight, latest_setup, table, last.diag) + adv["checks"]
-        atual = _latest_setup(root, table, stints[-1].params, sempre=True)
+        atual = _latest_setup(root, table, stints[-1].params, sempre=True) if da_garagem else stints[-1].params
         als, aero = None, None
         try:
             als, aero = aero_medida(table, car, track, stints, pastas)(atual)
@@ -193,12 +197,12 @@ def run(laps, root: Path, pastas=None) -> list[dict]:
         try:
             from .setup_completo import gerar
 
-            completo = gerar(car, track, last.cond if last else {}, atual, table, stints, aero=aero)
+            completo = gerar(car, track, last.cond if last else {}, atual, table, stints, aero=aero, tipo=tipo)
         except Exception:  # a folha completa nunca pode impedir o resto do relatório
             import traceback
 
             traceback.print_exc()
-        results.append({"car": car, "track": track, "spec": table.spec, "table": table, "stints": stints,
+        results.append({"car": car, "track": track, "tipo": tipo, "no_carro": atual, "spec": table.spec, "table": table, "stints": stints,
                         "last": last, "advice": adv, "history": history, "params": latest_setup,
                         "straight": straight, "arranque": arranque, "completo": completo,
                         "alturas": als, "aero_conjunto": aero, "aderencia": aderencia})

@@ -1,6 +1,6 @@
 """Relatório de setup: um ficheiro HTML, sem internet, com um ecrã por tema.
 
-    Agora     o que mudar já na garagem (e onde está no carro)
+    Mudar     o que mudar já na garagem (e onde está no carro)
     Folha     o setup inteiro, pela ordem e com os nomes da garagem do jogo
     Afinar    o que o piloto sente em pista e o que mudar por causa disso
     O carro   equilíbrio, pneus, alturas e retas
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import html
+import json
 import math
 import re
 import statistics
@@ -22,17 +23,18 @@ from pathlib import Path
 
 import numpy as np
 
+from ..pistas import curto
 from ..referencia import sinais_setup
 from ..ui import carro as desenho
 from .advisor import ULTIMOS
 from .diagnose import PHASES, THR, voltas_usadas
 from .objetivo import CARGA_L, TIPOS, carga
-from .setup_completo import para_que_serve, perfil
+from .setup_completo import para_que_serve
 from .straights import _corner_before
 from .table import ARRASTADOS, canon
 
 UI = Path(__file__).resolve().parent.parent / "ui"
-ECRAS = [("agora", "Agora"), ("folha", "Folha de setup"), ("afinar", "Afinar"), ("carro", "O carro"), ("testes", "Testes")]
+ECRAS = [("agora", "O que mudar"), ("folha", "Folha de setup"), ("afinar", "Afinar"), ("carro", "O carro"), ("testes", "Testes")]
 SETA = "<svg class='seta' viewBox='0 0 22 14' aria-label='passa a'><path d='M1 7H20M14 1l6 6-6 6'/></svg>"
 PH_TXT = {"entrada": "a entrar", "meio": "no meio", "saida": "a sair"}
 CL_TXT = {"lenta": "das curvas lentas", "media": "das curvas médias", "rapida": "das curvas rápidas"}
@@ -339,27 +341,30 @@ def _titulo(itens) -> str:
 
 def _valor(de, para) -> str:
     de, para = _v(de), _v(para)
-    txt = " txt" if len(de) + len(para) > 18 else ""
+    n = len(de) + len(para)
+    txt = " txt" if n > 18 else " medio" if n > 6 else ""
     return f"<div class='valor{txt}'><s>{_e(de)}</s>{SETA}<span>{_e(para) if para else 'vê no jogo'}</span></div>"
 
 
-def _mudanca(i, m, res) -> str:
-    e = _eixo(m["pids"]) if m["pids"] else ""
+def _mudanca(i, m, res, so: bool = False) -> str:
+    """so: é a única mudança, por isso ocupa o ecrã todo e o porquê fica logo à vista."""
     onde = _onde(m["pids"], res["params"]) if m["pids"] else ""
-    h = [f"<li class='mud'><span class='num {e}'>{i}</span><h2>{_e(m['nome'])}</h2>{_valor(m['de'], m['para'])}<div class='corpo-m'>"]
+    h = [f"<li class='mud'>{'' if so else f'<span class="num">{i}</span>'}<h2>{_e(m['nome'])}</h2>{_valor(m['de'], m['para'])}<div class='corpo-m'>"]
     if onde:
         h.append(f"<p class='onde'>{_e(onde)}{', ' + _cliques(m['n']) if m['n'] else ''}</p>")
+    if m["porque"] and so:
+        h.append(f"<p>{_e(m['porque'])}</p>")
     if m["serve"]:
-        h.append(f"<p>{_e(m['serve'])}</p>")
+        h.append(f"<p class='{'calmo' if so else ''}'>{_e(m['serve'])}</p>")
     if m["aviso"]:
         h.append(f"<p class='avisa'>{_e(m['aviso'])}</p>")
-    det = [f"<p>{_e(m['porque'])}</p>"] if m["porque"] else []
+    det = [f"<p>{_e(m['porque'])}</p>"] if m["porque"] and not so else []
     if m["bom"]:
         det.append(f"<p><b>O que ganhas:</b> {_e(' '.join(m['bom']))}</p>")
     if m["troca"]:
         det.append(f"<p><b>Em troca:</b> {_e(' '.join(m['troca']))}</p>")
     if det:
-        h.append(f"<details><summary>Porquê</summary>{''.join(det)}</details>")
+        h.append(f"<details><summary>{'O que ganhas e o que perdes' if so else 'Porquê'}</summary>{''.join(det)}</details>")
     return "".join(h) + "</div></li>"
 
 
@@ -405,14 +410,19 @@ def _ultimo(res) -> str:
 
 def _pg_agora(res, ag) -> str:
     acesas = {i: [p for pid in m["pids"] for p in desenho.pecas_de(pid)] for i, m in enumerate(ag["itens"], 1)}
-    h = [f"<div class='agora'>{desenho.desenha(res['car'], acesas, 'O carro visto de cima, com as peças a mudar acesas', asa='wing' in res['params'])}<div>{_ultimo(res)}<div class='papel'>",
-         f"<h1>{_e(ag['titulo'])}</h1><p class='intro'>{_e(ag['frase'])}</p>"]
+    so = len(ag["itens"]) == 1
+    carro = desenho.desenha(res["car"], acesas, "O carro visto de cima, com as peças a mudar acesas", asa="wing" in res["params"])
+    h = [f"<div class='agora{' uma' if so else ''}'><div>{_ultimo(res)}"]
+    if not so:
+        h.append(f"<h1>{_e(ag['titulo'])}</h1><p class='intro'>{_e(ag['frase'])}</p>")
     avisos = [a["txt"] for a in (res.get("arranque") or {}).get("avisos", [])]
     if avisos:
         h.append("<ul class='avisos'>" + "".join(f"<li>{_e(t)}</li>" for t in avisos) + "</ul>")
     if ag["itens"]:
-        h.append("<ol class='mudas'>" + "".join(_mudanca(i, m, res) for i, m in enumerate(ag["itens"], 1)) + "</ol>")
+        h.append("<ol class='mudas'>" + "".join(_mudanca(i, m, res, so) for i, m in enumerate(ag["itens"], 1)) + "</ol>")
         junto = " Feitas ao mesmo tempo, o resultado vale para o conjunto e não para cada uma." if len(ag["itens"]) > 1 else ""
+        if so and ag["folha"]:
+            h.append(f"<p class='nota'>{_e(ag['frase'])}</p>")
         h.append(f"<p class='depois'>Aplica na garagem e conduz. A app avalia cada volta e diz aqui se resultou.{junto}</p>")
         if ag.get("depois"):
             h.append(f"<p class='nota calmo'>{_e(ag['depois'])}</p>")
@@ -424,16 +434,13 @@ def _pg_agora(res, ag) -> str:
     if aero:
         falta.append(f"Para acertar a asa e as alturas falta saber, neste carro: {_lista(aero)}.")
     saber = (f"<details class='saber'><summary>O que a app ainda não sabe</summary><ul>{''.join(f'<li>{_e(t)}</li>' for t in falta)}</ul></details>" if falta else "")
-    return "".join(h) + f"</div>{saber}</div></div>"
+    return "".join(h) + f"{saber}</div>{carro}</div>"
 
 
 # -- folha -----------------------------------------------------------------------
 def _no_carro(res) -> dict:
     """O setup que está agora no carro (o último lido na garagem), que pode já não ser o do último stint."""
-    from .engine import _latest_setup
-
-    table, params = res["table"], res["stints"][-1].params if res.get("stints") else res["params"]
-    return _latest_setup(table.path.parents[2], table, params, sempre=True)
+    return res.get("no_carro") or res["params"]
 
 
 def _pg_folha(res, ag) -> str:
@@ -498,7 +505,7 @@ def _objetivo(res, ag) -> str:
     if not o:
         return ""
     if not o["linhas"]:
-        return "<div class='obj'><p>Diz em cima para que é o setup e a app calcula o combustível com as tuas voltas.</p></div>"
+        return ""
     rot = {"medido": "Medido nas tuas voltas", "nao_sei": "Ainda não sei", "teoria": "Só teoria, não muda a folha"}
     linhas = list(o["linhas"])
     if ag.get("pronto") and o["tipo"] != "qualificacao" and not o["evoluiu"]:  # só no fim, nunca antes de o setup estar pronto
@@ -506,21 +513,6 @@ def _objetivo(res, ag) -> str:
     fuel = res["params"].get("fuel")
     teste = f"<p class='calmo'>Enquanto testas o setup, deixa os {_e(_v(fuel.value.raw))} que tens: só assim os tempos se comparam.</p>" if fuel is not None and fuel.value else ""
     return (f"<section class='obj'><h2>{_e(o['nome'])}</h2><dl>" + "".join(f"<div><dt class='{k}'>{rot[k]}</dt><dd>{''.join(f'<p>{_e(t)}</p>' for q, t in linhas if q == k)}</dd></div>" for k in rot if any(q == k for q, _ in linhas)) + f"</dl>{teste}</section>")
-
-
-def _escolhe_objetivo(res) -> str:
-    """'Setup para' no topo: só a app o pode guardar; no ficheiro aberto à parte fica o texto."""
-    o = (res.get("completo") or {}).get("objetivo")
-    if not o:
-        return ""
-    marca = "sessao" if o["da_sessao"] else o["tipo"]
-    # a corrida desta sessão, com a duração dela, se não for uma das da lista
-    sessao = o["nome"] if o["da_sessao"] else o["corrida_jogo"] if o["corrida_jogo"] not in TIPOS.values() else ""
-    lista = [("", "escolhe"), *TIPOS.items(), *([("sessao", sessao)] if sessao else [])]
-    ops = "".join(f"<option value='{k}'{' selected' if marca == k else ''}>{_e(t)}</option>" for k, t in lista)
-    sugere = f"<span data-so-app hidden>O iRacing indica: {_e(o['sugere'])}</span>" if o["sugere"] and o["sugere"] != o["nome"] else ""
-    return (f"<label data-so-app hidden>Setup para <select data-objetivo data-carro='{_e(res['car'])}' data-pista='{_e(res['track'])}'>{ops}</select></label>{sugere}"
-            f"<span class='mau' role='status' data-obj-msg></span>" + (f"<span data-so-ficheiro>Setup para: {_e(o['nome'])}</span>" if o["nome"] else ""))
 
 
 # -- afinar ------------------------------------------------------------------------
@@ -562,7 +554,7 @@ def _pg_afinar(res, ag) -> str:
         pq = re.sub(r"\s*\(manual[^)]*\)", "", g["porque"])
         pan.append(f"<div class='papel' data-painel='a{i}'{'' if i == ativo else ' hidden'}><h1>{'Muda isto' if len(its) == 1 else f'Muda estas {len(its)} coisas'}</h1>"
                    f"<ol class='mudas'>{''.join(its)}</ol><p class='depois'>{_e(pq)}</p></div>")
-    antes = "Primeiro faz as mudanças do ecrã Agora e conduz. " if ag["itens"] else ""
+    antes = "Primeiro faz o que está em O que mudar e conduz. " if ag["itens"] else ""
     return (f"<div class='cab'><h1>O que sentes em pista?</h1><p>{antes}Escolhe o que mais te incomoda e muda só isso.</p></div>"
             f"<div class='afinar' data-grupo><div class='sints' role='tablist'>{''.join(bot)}</div><div>{''.join(pan)}</div></div>")
 
@@ -636,7 +628,7 @@ def _equilibrio(res) -> str:
         cels = ""
         for ph in PHASES:
             cls, txt, f = _estado(diag.balance.get((ph, cl)), diag.os_rate.get((ph, cl)))
-            cels += f"<td><span class='eq {cls}'>{txt}</span>" + (f"<svg width='76' height='6' aria-hidden='true' style='display:block;margin-top:4px'><rect width='76' height='6' rx='3' fill='#1d4956'/>"
+            cels += f"<td><span class='eq {cls}'>{txt}</span>" + (f"<svg width='76' height='6' aria-hidden='true' style='display:block;margin-top:4px'><rect width='76' height='6' rx='3' fill='#3a3846'/>"
                     f"<rect width='{8 + 68 * f:.0f}' height='6' rx='3' fill='var(--{'frente' if cls == 'f' else 'tras'})'/></svg>" if cls in ("f", "r") else "") + "</td>"
             if cls in ("f", "r"):
                 piores.append((f, cls, ph, cl))
@@ -709,7 +701,7 @@ def _pneus(res) -> str:
     temps = [r[k] for r in rows.values() for k in ("inner", "mid", "outer")]
     lo, hi = min(temps), max(temps)
     h = ["<svg viewBox='0 0 520 470' class='pneus' role='img' aria-label='Temperaturas e pressões dos quatro pneus'>",
-         "<path d='M206 30H314L326 120V340L314 430H206L194 340V120Z' fill='#143742'/>"
+         "<path d='M206 30H314L326 120V340L314 430H206L194 340V120Z' fill='#2a2933'/>"
          "<text class='c' x='260' y='22' text-anchor='middle'>frente</text>"]
     for c, (x, y) in {"lf": (40, 34), "rf": (330, 34), "lr": (40, 254), "rr": (330, 254)}.items():
         r = rows.get(c)
@@ -785,9 +777,9 @@ def _lado(z, al, titulo) -> str:
     for x, m in ((92, al.get("front_rh_mm")), (468, al.get("rear_rh_mm"))):
         if m:
             h.append(f"<rect x='{x - 46}' y='{chao - (m + tol) * k:.1f}' width='92' height='{max(2 * tol * k, 4):.1f}' fill='var(--bom)' opacity='.75'/>")
-    h.append(f"<path d='M40 {yf:.1f}L520 {yr:.1f}L522 {yr - 40:.1f}Q470 {yr - 52:.1f} 420 {yr - 56:.1f}Q340 {yr - 92:.1f} 262 {(yf + yr) / 2 - 92:.1f}Q214 {yf - 78:.1f} 176 {yf - 50:.1f}Q90 {yf - 44:.1f} 44 {yf - 20:.1f}Z' fill='#1b4450' stroke='#3d7382' stroke-width='2'/>"
-             f"<path d='M196 {yf - 54:.1f}Q226 {yf - 78:.1f} 262 {(yf + yr) / 2 - 82:.1f}Q320 {yr - 82:.1f} 372 {yr - 60:.1f}Z' fill='#0f303a'/>"
-             f"<path d='M486 {yr - 46:.1f}V{yr - 78:.1f}M462 {yr - 80:.1f}H526' stroke='#3d7382' stroke-width='6'/>"
+    h.append(f"<path d='M40 {yf:.1f}L520 {yr:.1f}L522 {yr - 40:.1f}Q470 {yr - 52:.1f} 420 {yr - 56:.1f}Q340 {yr - 92:.1f} 262 {(yf + yr) / 2 - 92:.1f}Q214 {yf - 78:.1f} 176 {yf - 50:.1f}Q90 {yf - 44:.1f} 44 {yf - 20:.1f}Z' fill='#35333f' stroke='#75717f' stroke-width='2'/>"
+             f"<path d='M196 {yf - 54:.1f}Q226 {yf - 78:.1f} 262 {(yf + yr) / 2 - 82:.1f}Q320 {yr - 82:.1f} 372 {yr - 60:.1f}Z' fill='#1d1c24'/>"
+             f"<path d='M486 {yr - 46:.1f}V{yr - 78:.1f}M462 {yr - 80:.1f}H526' stroke='#75717f' stroke-width='6'/>"
              f"<path d='M0 {chao}H560' stroke='var(--calmo)' stroke-width='2'/>")
     for x, y, v, m, e in ((92, yf, z["frente"], al.get("front_rh_mm"), "frente"), (468, yr, z["tras"], al.get("rear_rh_mm"), "tras")):
         ok = m and abs(v - m) <= tol
@@ -937,7 +929,7 @@ def _pg_testes(res) -> str:
     hist = res["history"]
     graf = _grafico_voltas(res["stints"])
     if not hist:
-        return (f"<div class='cab'><h1>Ainda não mudaste nada</h1><p>Faz a mudança do ecrã Agora e conduz. A comparação aparece aqui.</p></div>{graf}")
+        return (f"<div class='cab'><h1>Ainda não mudaste nada</h1><p>Quando mudares o setup e conduzires, a comparação aparece aqui.</p></div>{graf}")
     linhas = []
     for ev in reversed(hist[-6:]):
         cls, txt = _resultado(ev)
@@ -971,49 +963,82 @@ def _pg_testes(res) -> str:
 def estilo(fonte: str | None = None) -> str:
     """CSS da app. fonte: endereço da letra; sem ele vai dentro do ficheiro, para o relatório abrir sozinho."""
     if fonte is None:
-        fonte = "data:font/woff2;base64," + base64.b64encode((UI / "archivo.woff2").read_bytes()).decode()
-    face = f"@font-face{{font-family:Archivo;src:url('{fonte}') format('woff2');font-weight:100 900;font-stretch:62% 125%;font-display:block}}"
+        fonte = "data:font/woff2;base64," + base64.b64encode((UI / "saira.woff2").read_bytes()).decode()
+    face = f"@font-face{{font-family:Saira;src:url('{fonte}') format('woff2');font-weight:100 900;font-stretch:50% 125%;font-display:block}}"
     return face + (UI / "estilo.css").read_text(encoding="utf-8")
 
 
 def _chave(r) -> str:
-    return f"{r['car']}|{r['track']}"
+    return f"{r['car']}|{r['track']}|{r.get('tipo', '')}"
 
 
-def _pista(track) -> str:
-    pf = perfil(track)
-    return pf["nome"] if pf else track
+def estado(res, ag) -> str:
+    """Em que ponto está o setup, em poucas palavras (para a lista de setups)."""
+    n = len(ag["itens"])
+    if n:
+        return "1 mudança por fazer" if n == 1 else f"{n} mudanças por fazer"
+    if ag.get("pronto"):
+        o = (res.get("completo") or {}).get("objetivo") or {}
+        return "Pronto, falta confirmar" if o.get("tipo") in ("corrida", "endurance") and not o.get("evoluiu") else "Pronto"
+    return "Ainda sem voltas limpas" if res.get("last") is None else "Setup afinado" if (res.get("advice") or {}).get("parado") else "A medir"
+
+
+def tracado(res) -> dict | None:
+    """O desenho da pista numa linha, deitado, pela volta mais rápida: {'d', 'w', 'h'}."""
+    voltas = [l for s in res.get("stints") or [] for l in s.laps if l.meta.get("valid", True) and {"x", "z", "dist"} <= set(l.data)]
+    if not voltas:
+        return None
+    l = min(voltas, key=lambda q: q.lap_time)
+    g = np.linspace(l.data["dist"][0], l.data["dist"][-1], 240)
+    x, z = np.interp(g, l.data["dist"], l.data["x"]), np.interp(g, l.data["dist"], l.data["z"])
+    if np.ptp(z) > np.ptp(x):
+        x, z = z, -x
+    k = 200 / max(np.ptp(x), 1)
+    pts = zip((x - x.min()) * k + 8, (z.max() - z) * k + 8)
+    return {"d": "M" + "L".join(f"{a:.1f} {b:.1f}" for a, b in pts) + "Z", "w": 216, "h": round(float(np.ptp(z)) * k + 16)}
+
+
+def _melhor(res) -> float | None:
+    ts = [l.lap_time for s in res.get("stints") or [] for l in s.laps if l.meta.get("valid", True)]
+    return min(ts) if ts else None
+
+
+def _faixa_topo(res, todas, demo) -> str:
+    """A faixa com a cor do tipo: que setup é este, sempre à vista, e a saída para os outros."""
+    nome, volta_a = curto(res["track"])
+    o = (res.get("completo") or {}).get("objetivo") or {}
+    m, t = tracado(res), _melhor(res)
+    c = (res["stints"][-1].cond if res.get("stints") else res.get("cond")) or {}
+    cond = f"Pista a {c['track_c']:.0f} °C, {'molhado' if c.get('wet') else 'seco'}" if _ok(c.get("track_c")) else ""
+    ops = "".join(f"<option value='{_e(_chave(r))}'{' selected' if r is res else ''}>{_e(', '.join(x for x in (curto(r['track'])[0], r['car'], TIPOS.get(r.get('tipo', ''), '')) if x))}</option>" for r in todas)
+    outros = f"<select data-so-ficheiro aria-label='Outro setup' data-sessao>{ops}</select>" if len(todas) > 1 else "<span data-so-ficheiro>Driver DNA</span>"
+    seps = "".join(f"<button role='tab' data-ir='{k}' aria-selected='false'>{x}</button>" for k, x in ECRAS)
+    mapa = f"<svg class='pista' viewBox='0 0 {m['w']} {m['h']}' aria-hidden='true'><path d='{m['d']}'/></svg>" if m else ""
+    return (f"<header class='faixa-s'><div class='dentro'><div class='quem'><button class='todos' data-so-app data-todos hidden>Todos os setups</button>{outros}"
+            f"<h1>{_e(nome)}{f' <small>{_e(volta_a)}</small>' if volta_a else ''}</h1><p>{_e(res['car'])}</p></div>{mapa}"
+            f"<div class='feito'><b>{_e('Exemplo' if demo else o.get('nome') or 'Tipo por escolher')}</b>{f'<p>{_e(cond)}</p>' if cond else ''}"
+            + ("<p>Não são voltas tuas</p>" if demo else f"<p class='melhor'>Melhor volta <b>{_lap(t)}</b></p>" if t else "") +
+            f"</div></div></header><div class='barra'><nav class='seps' role='tablist' aria-label='Ecrãs'>{seps}</nav><p class='vivo' data-vivo role='status'></p></div>")
 
 
 def _sessao(res, todas, demo) -> str:
     ag = agora(res)
-    c = (res["stints"][-1].cond if res.get("stints") else res.get("cond")) or {}
-    if len(todas) > 1:
-        ops = "".join(f"<option value='{_e(_chave(r))}'{' selected' if r is res else ''}>{_e(r['car'])}, {_e(_pista(r['track']))}</option>" for r in todas)
-        quem = f"<select aria-label='Carro e pista'>{ops}</select>"
-    else:
-        quem = f"<span><b>{_e(res['car'])}</b> em {_e(_pista(res['track']))}</span>"
-    piso = "molhado" if c.get("wet") else "seco"
-    cond = f"<span>Pista a {c['track_c']:.0f} °C, {piso}</span>" if _ok(c.get("track_c")) else ""
     pags = {"agora": lambda: _pg_agora(res, ag), "folha": lambda: _pg_folha(res, ag), "afinar": lambda: _pg_afinar(res, ag), "carro": lambda: _pg_carro(res), "testes": lambda: _pg_testes(res)}
-    return (f"<div class='sessao' data-chave='{_e(_chave(res))}'{'' if res is todas[0] else ' hidden'}>"
-            f"<div class='contexto'>{quem}{_escolhe_objetivo(res)}{cond}{'<span class=demo>Exemplo, não são voltas tuas</span>' if demo else ''}</div>" +
-            "".join(f"<section data-ecra='{k}'{' hidden' if k != 'agora' else ''}>{f()}</section>" for k, f in pags.items()) + "</div>")
+    return (f"<div class='sessao {_e(res.get('tipo') or 'sem-tipo')}' data-chave='{_e(_chave(res))}'{'' if res is todas[0] else ' hidden'}>{_faixa_topo(res, todas, demo)}<main>" +
+            "".join(f"<section data-ecra='{k}'{' hidden' if k != 'agora' else ''}>{f()}</section>" for k, f in pags.items()) + "</main></div>")
 
 
 def documento(results: list, demo: bool = False) -> str:
     corpo = "".join(_sessao(r, results, demo) for r in results) or (
-        f"<div class='vazio'><h2>Ainda não há voltas</h2><p>Entra em pista no iRacing com a app aberta.</p></div>")
-    seps = "".join(f"<button role='tab' data-ir='{k}' aria-selected='false'>{t}</button>" for k, t in ECRAS)
+        "<main><div class='vazio'><h2>Ainda não há voltas</h2><p>Entra em pista no iRacing com a app aberta.</p></div></main>")
     return ("<!DOCTYPE html><html lang='pt-PT'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-            f"<title>Driver DNA, setup</title><style>{estilo()}</style></head><body>"
-            f"<header class='topo'><div class='marca'>Driver DNA</div><nav class='seps' role='tablist'>{seps}</nav></header><main>{corpo}</main>"
+            f"<title>Driver DNA, setup</title><style>{estilo()}</style></head><body>{corpo}"
             f"<script>{(UI / 'relatorio.js').read_text(encoding='utf-8')}</script></body></html>")
 
 
-def sem_voltas(car, track, cond, params, table, arranque, completo, aero=None) -> dict:
+def sem_voltas(car, track, cond, params, table, arranque, completo, aero=None, tipo="") -> dict:
     """Carro ou pista ainda sem voltas: os mesmos ecrãs, só com o que se sabe pela garagem e pelo tempo que faz."""
-    return {"car": car, "track": track, "cond": cond, "spec": table.spec, "table": table, "stints": [], "last": None, "advice": None, "history": [],
+    return {"car": car, "track": track, "tipo": tipo, "cond": cond, "spec": table.spec, "table": table, "stints": [], "last": None, "advice": None, "history": [],
             "params": params, "straight": {}, "arranque": arranque, "completo": completo, "alturas": None, "aero_conjunto": aero}
 
 
@@ -1023,4 +1048,6 @@ def render(results: list, out_dir: Path, demo: bool = False) -> Path:
     results = sorted((r for r in results if r.get("stints")), key=lambda r: r["stints"][-1].start, reverse=True)  # a sessão mais recente primeiro
     path = out_dir / "driver-dna-setup.html"
     path.write_text(documento(results, demo), encoding="utf-8")
+    ficha = {_chave(r): {"estado": estado(r, agora(r)), "mapa": tracado(r)} for r in results}  # para a lista de setups da app
+    path.with_suffix(".json").write_text(json.dumps(ficha, ensure_ascii=False), encoding="utf-8")
     return path

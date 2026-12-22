@@ -1,7 +1,7 @@
 """Desenho do carro visto de cima, com as peças que se afinam na garagem.
 
 Serve para qualquer carro: há uma carroçaria fechada e uma de monolugar, e as peças são
-as mesmas. Azul é sempre o eixo da frente e laranja o de trás, em toda a app.
+as mesmas. As peças a mudar acendem na cor do tipo de setup (--c).
 """
 
 from __future__ import annotations
@@ -128,7 +128,7 @@ def desenha(carro: str = "", acesas: dict | None = None, titulo: str = "Carro vi
     mono = monolugar(carro)
     ligadas = {p for ps in acesas.values() for p in ps}
     h = [f"<svg viewBox='20 8 360 786' class='carro' role='img' aria-label='{titulo}'>"
-         "<defs><linearGradient id='lata' x2='1'><stop stop-color='#1f5563'/><stop offset='.5' stop-color='#387b8b'/><stop offset='1' stop-color='#1f5563'/></linearGradient></defs>"]
+         "<defs><linearGradient id='lata' x2='1'><stop stop-color='#2a2933'/><stop offset='.5' stop-color='#373542'/><stop offset='1' stop-color='#2a2933'/></linearGradient></defs>"]
     vol = (32, -6) if mono else (0, 0)  # no monolugar o piloto vai ao centro
     g = lambda p: f"<g{f' transform=\'translate{vol}\'' if mono and p == 'volante' else ''} class='peca {eixo(p)}{' on' if p in ligadas else ''}' data-peca='{p}'>{PECAS[p]}</g>"  # noqa: E731
     if mono:

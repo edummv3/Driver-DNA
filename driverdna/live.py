@@ -51,7 +51,7 @@ def resumo(dados: Path) -> dict:
         except (OSError, ValueError):
             continue
     metas.sort(key=lambda m: (m.get("recorded_at", ""), m.get("lap_index", 0)))
-    out = {"sessoes": sorted({f"{m.get('car', '?')}|{m.get('track', '?')}" for m in metas if m.get("setup")}), "total": len(metas), "com_setup": sum(1 for m in metas if m.get("setup")), "seguidas": 0,
+    out = {"setups": _setups(dados, metas), "total": len(metas), "com_setup": sum(1 for m in metas if m.get("setup")), "seguidas": 0,
            "carro": "", "pista": "", "ultimas": metas[-5:][::-1]}
     if metas:
         u = metas[-1]
@@ -63,6 +63,26 @@ def resumo(dados: Path) -> dict:
                     break
                 out["seguidas"] += bool(m.get("valid"))
     return out
+
+
+def _setups(dados: Path, metas: list) -> list[dict]:
+    """Os setups em desenvolvimento (carro, pista e tipo), o último usado primeiro. metas: por ordem de tempo."""
+    tipo, out = objetivo.tipo_das_voltas(dados), {}
+    for m in metas:
+        if not m.get("setup"):
+            continue
+        c, p, t = m.get("car", "?"), m.get("track", "?"), tipo(m)
+        s = out.pop((c, p, t), None) or {"chave": f"{c}|{p}|{t}", "carro": c, "pista": p, "tipo": t, "voltas": 0, "melhor": None, "seguidas": 0, "hash": None}
+        s["voltas"] += 1
+        s["quando"] = m.get("feita_em") or m.get("recorded_at", "")
+        if m.get("valid") and m.get("lap_time"):
+            s["melhor"] = min(s["melhor"] or m["lap_time"], m["lap_time"])
+        if s["hash"] != m.get("setup_hash"):  # voltas limpas seguidas com os mesmos valores na garagem
+            s["hash"], s["seguidas"] = m.get("setup_hash"), 0
+        s["seguidas"] += bool(m.get("valid"))
+        s["ultima"] = {"tempo": m.get("lap_time"), "limpa": bool(m.get("valid")), "motivo": m.get("motivo", "")}
+        out[(c, p, t)] = s
+    return list(out.values())[::-1]
 
 
 class _Aprendiz(SetupLearner):
@@ -103,7 +123,7 @@ class Ligacao(threading.Thread):
         self.em_pista = None  # chamado com a informação da sessão mal se sabe o carro e a pista (Garage 61)
         self._setup_atual = None
         self._arranque_t = float("-inf")
-        self._stints: tuple = (None, [], None)  # (carro, pista, voltas, marca dos .ibt), stints, tabela: para a folha completa
+        self._stints: tuple = (None, [], None)  # (carro, pista, tipo, voltas, marca dos .ibt), stints, tabela: para a folha completa
         self._decide = None  # params -> (alturas, decisão sobre asa e alturas) (engine.aero_medida)
         self._aero_feito: tuple = (None, (None, None))  # (chave, resultado de _decide): a conta lê as retas e é lenta
         self._a_calcular = False
@@ -141,6 +161,10 @@ class Ligacao(threading.Thread):
             except OSError:
                 traceback.print_exc()
         try:
+            objetivo.na_garagem(self.dados, car, track)
+        except OSError:
+            traceback.print_exc()
+        try:
             from .setup.arranque import plano, texto_tempo
 
             pl = plano(car, track, meta.get("cond") or {}, params, table)
@@ -153,7 +177,7 @@ class Ligacao(threading.Thread):
                    if completo else [{"titulo": m["titulo"], "de": m["de"], "para": m["para"], "porque": m["porque"]} for m in pl["mudancas"]])
             from .setup.report import sem_voltas
 
-            self.novo = sem_voltas(car, track, pl["condicoes"], params, table, pl, completo, aero=self._aero(params)[1])
+            self.novo = sem_voltas(car, track, pl["condicoes"], params, table, pl, completo, aero=self._aero(params)[1], tipo=objetivo.ativo(self.dados, car, track))
             self.arranque = {"pista": track, "carro": car, "completo": bool(completo), "mudancas": mud,
                              "avisos": [a["txt"] for a in pl["avisos"]], "tempo": texto_tempo(pl),
                              "fonte": (pl.get("ref") or {}).get("fonte", "")}
@@ -166,7 +190,7 @@ class Ligacao(threading.Thread):
         from . import referencia
         from .setup import alturas
 
-        chave = (car, track, self.voltas_guardadas, alturas.marca(), referencia.marca(self.dados))
+        chave = (car, track, objetivo.ativo(self.dados, car, track), self.voltas_guardadas, alturas.marca(), referencia.marca(self.dados))
         if self._stints[0] != chave and not self._a_calcular:
             self._a_calcular = True
             threading.Thread(target=self._calcula_stints, args=(chave,), daemon=True, name="folha").start()
@@ -175,7 +199,7 @@ class Ligacao(threading.Thread):
         from .setup.setup_completo import gerar
 
         aero = self._aero(params)[1]
-        return gerar(car, track, cond, params, self._stints[2], self._stints[1], aero=aero)
+        return gerar(car, track, cond, params, self._stints[2], self._stints[1], aero=aero, tipo=chave[2])
 
     def _aero(self, params: dict) -> tuple:
         """(alturas, decisão sobre asa e alturas) do setup no carro. Corre no fio da telemetria a cada 20 s,
@@ -190,7 +214,7 @@ class Ligacao(threading.Thread):
         return self._aero_feito[1]
 
     def _calcula_stints(self, chave: tuple):
-        car, track, *_ = chave
+        car, track, tipo, *_ = chave
         stints, table, decide = [], None, None
         try:
             from .setup.engine import aero_medida, analisa, build_stints
@@ -198,7 +222,7 @@ class Ligacao(threading.Thread):
             from .storage import load_laps
 
             table = SetupTable(self.dados, car)
-            stints = build_stints(load_laps(self.dados)).get((car, track), [])
+            stints = build_stints(objetivo.separa(self.dados, load_laps(self.dados)).get((car, track, tipo), [])).get((car, track), [])
             analisa(stints, table, self.dados)  # a tabela só muda em memória: o aprendiz da garagem é o único que a escreve
             try:
                 decide = aero_medida(table, car, track, stints)

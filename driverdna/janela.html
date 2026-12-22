@@ -3,111 +3,236 @@
 <head>
 <meta charset="utf-8">
 <title>Driver DNA</title>
-<meta name="theme-color" content="#143742">
+<meta name="theme-color" content="#1d1c24">
 <link rel="icon" href="icone.ico">
 <style>
 /*ESTILO*/
-body{height:100vh;display:flex;flex-direction:column;overflow:hidden}
-.topo{flex:none}
-.vivo{margin-left:auto;display:flex;align-items:center;gap:16px;font-size:14.5px;line-height:1.3;text-align:right;min-width:0}
-.vivo b{display:block;font-weight:650;white-space:nowrap}.vivo span{color:var(--calmo);white-space:nowrap}
-.vivo.erro b{color:var(--mau)}
-.faixa{flex:none;display:flex;gap:18px;align-items:center;justify-content:center;padding:9px 30px;background:var(--tras);color:var(--tinta);font-weight:600}
-.faixa button{text-decoration:underline;text-underline-offset:3px}
+html,body{height:100%}
+body{display:flex;flex-direction:column;overflow:hidden}
+.aviso{flex:none;padding:9px 36px;background:var(--endurance);color:var(--tinta);font-weight:600;text-align:center}
+.aviso.mal{background:var(--mau)}
 iframe{flex:1;border:0;width:100%;background:var(--fundo)}
-.inicio{flex:1;min-height:0;display:grid;grid-template-columns:minmax(180px,30vh) minmax(0,560px);gap:64px;align-items:center;justify-content:center;padding:24px 40px}
-.inicio .carro{max-height:78vh}
-.inicio h1{font-size:38px;margin-bottom:12px}
-.inicio ol{margin:22px 0 26px;display:grid;gap:12px}
-.inicio li{display:grid;grid-template-columns:30px 1fr;gap:14px;align-items:start}
-.inicio li>i{width:30px;height:30px;border-radius:50%;background:var(--alto);display:grid;place-items:center;font-style:normal;font-weight:800}
-.inicio li.feito>i{background:var(--bom);color:var(--tinta)}
-.inicio li p{padding-top:3px}
-.bot{background:var(--papel);color:var(--tinta);font-weight:650;border-radius:8px;padding:11px 20px}
-.bot:hover{background:#fff}
-@media (max-width:760px){.vivo{order:-1}.inicio{grid-template-columns:1fr}.inicio .carro{display:none}}
+.vista{flex:1;min-height:0;overflow:auto}
+.largo{max-width:1240px;margin:0 auto;padding:0 44px}
+.topo{display:flex;justify-content:space-between;align-items:baseline;gap:24px;padding-top:20px;font-weight:600}
+.marca{font-size:20px;font-weight:800;font-stretch:118%}
+.link{font-weight:650;text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:2px}
+
+/* o setup de agora */
+.heroi{background:var(--c);color:var(--tinta)}
+.heroi :focus-visible{outline-color:var(--tinta)}
+.heroi .corpo-h{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,480px);gap:40px;align-items:center;padding-top:22px;padding-bottom:34px;min-height:330px}
+.heroi h1{font-size:clamp(54px,8.4vw,104px);line-height:.92;font-stretch:76%;overflow-wrap:anywhere}
+.heroi h1.longo{font-size:clamp(44px,5.6vw,68px)}
+.heroi h1 small{display:block;font-size:22px;font-stretch:100%;font-weight:600;line-height:1.3;margin-top:8px}
+.heroi .sub{font-size:23px;font-weight:600;line-height:1.35;margin-top:12px}
+.heroi .prox{font-size:19px;font-weight:600;margin:18px 0 20px}
+.heroi .pista{width:100%;height:280px;stroke-width:5}
+.heroi .bt{background:var(--tinta);color:#fff;font-size:20px}.heroi .bt:hover{background:#3a3846}
+
+.outros{padding-top:28px;padding-bottom:40px}
+.outros .cima{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:18px}
+.bt.vazado{background:none;color:var(--texto);box-shadow:inset 0 0 0 2px var(--texto);padding:11px 22px;font-size:18px}.bt.vazado:hover{background:var(--painel)}
+.grelha{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px}
+.cartao{width:100%;height:100%;min-height:164px;display:grid;grid-template-columns:112px 1fr;background:var(--painel);border-radius:6px;overflow:hidden}
+.cartao:hover{background:var(--alto)}
+.cartao .cor{align-self:stretch;background:var(--c);color:var(--tinta);display:grid;place-items:center;padding:8px}
+.cartao .pista{width:92px;height:92px;stroke-width:10}
+.cartao .x{padding:14px 16px;align-self:start}
+.cartao b{display:block;font-size:27px;font-stretch:82%;font-weight:720;line-height:1.1}
+.cartao .carro-n{color:var(--calmo);font-size:15.5px;line-height:1.3;margin-top:3px}
+.cartao .tp{color:var(--c);font-weight:650;margin-top:9px}
+.cartao .es{font-size:15.5px}
+
+/* começar um setup */
+.comeca{padding-top:34px;padding-bottom:40px}
+.comeca h1{font-size:58px;font-stretch:78%}
+.onde-n{font-size:20px;color:var(--calmo);margin-top:10px;display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center}
+.onde-n select{background:var(--painel);border:2px solid var(--neutro);border-radius:6px;padding:6px 10px;color:var(--texto);max-width:min(100%,640px)}
+.tipos{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:28px}
+.tipos button{border-radius:6px;padding:24px;min-height:264px;width:100%;height:100%;display:flex;flex-direction:column;background:var(--painel)}
+.tipos button:hover{background:var(--alto)}
+.tipos h2{font-size:42px;font-stretch:78%;font-weight:750;line-height:1;color:var(--c)}
+.tipos h3{font-size:19px;margin-top:12px;line-height:1.3}
+.tipos p{margin-top:8px}.tipos .tem{margin-top:auto;padding-top:14px;font-weight:650}
+.tipos [aria-checked=true],.tipos [aria-checked=true]:hover{background:var(--c);color:var(--tinta)}.tipos [aria-checked=true] h2{color:inherit}
+.pe{display:flex;justify-content:space-between;align-items:center;gap:28px;margin-top:26px}.pe p{color:var(--calmo);max-width:60ch}
+
+/* primeira vez */
+.passos{padding-top:9vh;max-width:760px;margin:0 auto;padding-left:44px;padding-right:44px}
+.passos h1{font-size:58px;font-stretch:78%}.passos .link{margin-bottom:22px}.passos>p{font-size:20px;color:var(--calmo);margin-top:10px}
+.passos ol{margin:30px 0;display:grid;gap:16px}
+.passos li{display:grid;grid-template-columns:38px 1fr;gap:16px;align-items:start;font-size:19px}
+.passos li i{width:36px;height:36px;border-radius:50%;background:var(--alto);display:grid;place-items:center;font-style:normal;font-weight:750}
+.passos li.feito i{background:var(--corrida);color:var(--tinta)}
+.passos li p{padding-top:4px}
+@media (max-width:860px){.heroi .corpo-h{grid-template-columns:1fr}.heroi .pista{height:180px}.tipos{grid-template-columns:1fr}.tipos button{min-height:0}.pe{flex-direction:column;align-items:stretch}}
 </style>
 </head>
 <body>
-<header class="topo">
-  <div class="marca">Driver DNA</div>
-  <nav class="seps" role="tablist" aria-label="Ecrãs">
-    <button role="tab" data-ir="agora">Agora</button><button role="tab" data-ir="folha">Folha de setup</button><button role="tab" data-ir="afinar">Afinar</button><button role="tab" data-ir="carro">O carro</button><button role="tab" data-ir="testes">Testes</button>
-  </nav>
-  <div class="vivo" id="vivo" role="status"><div><b></b><span></span></div></div>
-</header>
-<div class="faixa" id="faixa" hidden><span></span><button hidden>Fechar o exemplo</button></div>
-<div class="inicio" id="inicio" hidden>
-  <!--CARRO-->
-  <div><h1></h1><p class="calmo"></p>
-    <ol>
-      <li data-p="jogo"><i>1</i><p>Abre o iRacing e entra no carro.</p></li>
-      <li data-p="garagem"><i>2</i><p>Abre a garagem. A app lê o setup e diz logo o que mudar.</p></li>
-      <li data-p="voltas"><i>3</i><p>Conduz. A app grava sozinha, avalia cada volta e diz-te quando há alguma coisa a mudar.</p></li>
-    </ol>
-    <button class="bot"></button></div>
-</div>
+<div class="aviso" id="aviso" role="status" hidden></div>
+<div class="vista" id="inicio" hidden></div>
+<div class="vista" id="comeca" hidden></div>
+<div class="vista" id="passos" hidden></div>
 <iframe id="quadro" title="Setup" hidden></iframe>
 <script>
 const $ = s => document.querySelector(s), ECRAS = ["agora", "folha", "afinar", "carro", "testes"];
-const txt = (el, t) => { if (el.textContent !== t) el.textContent = t; };
 const tempo = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(3).padStart(6, "0")}`.replace(".", ",");
-const pede = rota => fetch(rota, {method: "POST"}).then(atualiza).catch(() => {});
-const quadro = $("#quadro"), abas = [...document.querySelectorAll(".seps button")];
+// el("p", {className: "x"}, "texto", outro): o texto entra sempre como texto, nunca como HTML
+const el = (tag, props = {}, ...filhos) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(props)) k in e ? e[k] = v : e.setAttribute(k, v); e.append(...filhos.filter(f => f || f === 0)); return e; };
+const pede = (rota, corpo) => fetch(rota, {method: "POST", body: corpo && JSON.stringify(corpo)}).then(r => r.json());
+const quadro = $("#quadro");
 const MOTIVO = {incidente: "não conta, teve incidente", boxes: "não conta, foi às boxes", fora: "não conta, saíste da pista"};
-const ANTIGOS = {setup: "folha", pista: "agora", conducao: "agora"};  // nomes dos ecrãs da versão anterior
-const pedido = ANTIGOS[location.hash.slice(1)] || location.hash.slice(1);
-let E = null, exemplo = false, ecra = ECRAS.includes(pedido) ? pedido : "agora", vista = "";
+const TIPOS = {
+  qualificacao: ["Qualificação", "Uma volta rápida", "O carro tem de responder logo, mesmo que canse os pneus. Só conta o tempo dessa volta.", "qualificação"],
+  corrida: ["Corrida de 1 hora", "Ritmo igual do princípio ao fim", "Estável com o depósito cheio e quando já está mais leve, sem estragar os pneus.", "corrida"],
+  endurance: ["Endurance", "Fácil de conduzir durante horas", "Poupa os pneus em cada stint e perdoa erros quando já estás cansado.", "endurance"]};
+const MAX_CURTO = 12;  // nomes de pista até aqui cabem em letra grande
 
-// o relatório avisa quando muda de ecrã por dentro (por exemplo "Ver testes")
-window.ecraDoRelatorio = q => { ecra = q; history.replaceState(null, "", "#" + q); abas.forEach(b => b.setAttribute("aria-selected", b.dataset.ir === q)); };
-abas.forEach(b => b.onclick = () => quadro.contentWindow.ir?.(b.dataset.ir));
-quadro.onload = () => { vista = ""; escolheSessao(); };
-function escolheSessao() {  // mostra o carro e a pista em que estás, uma vez por mudança: depois podes escolher outra
-  if (E?.vivo && vista !== E.vivo && quadro.contentWindow.sessao?.(E.vivo)) vista = E.vivo;
+let E = null, vista = "inicio", aberto = null, sitio = "", tipo = "", aTrocar = false, vivoAntes = null, erro = "";
+const ANTIGOS = {setup: "folha", pista: "agora", conducao: "agora"};  // nomes dos ecrãs de versões anteriores
+const pedido = ANTIGOS[location.hash.slice(1)] || location.hash.slice(1);
+let ecra = ECRAS.includes(pedido) ? pedido : "agora";
+window.ecraDoRelatorio = q => { ecra = q; history.replaceState(null, "", "#" + q); };
+window.todosOsSetups = () => vai("inicio");
+const vai = v => { vista = v; erro = ""; mostra(); };
+quadro.onload = () => { if (aberto) quadro.contentWindow.sessao?.(aberto.chave); emPista(); };
+
+function pista(m) {
+  if (!m) return "";
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"), p = document.createElementNS(s.namespaceURI, "path");
+  s.setAttribute("viewBox", `0 0 ${m.w} ${m.h}`); s.setAttribute("class", "pista"); s.setAttribute("aria-hidden", "true"); p.setAttribute("d", m.d); s.append(p);
+  return s;
+}
+const noCarro = s => E.vivo && s.chave === `${E.vivo}|${E.vivo_tipo}`;
+function quando(iso) {
+  const d = new Date(iso); if (!iso || isNaN(d)) return "";
+  const dias = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
+  return dias <= 0 ? "hoje" : dias === 1 ? "ontem" : dias < 7 ? d.toLocaleDateString("pt-PT", {weekday: "long"}) : d.toLocaleDateString("pt-PT", {day: "numeric", month: "long"});
+}
+
+// abrir um setup faz com que as voltas nesse carro e pista passem a contar para ele
+function abre(s) {
+  if (!s.tipo) return comeca(`${s.carro}|${s.pista}`);
+  aberto = {chave: s.chave, sitio: `${s.carro}|${s.pista}`}; vai("setup");
+  guarda("abrir", s.carro, s.pista, s.tipo);
+}
+async function guarda(rota, carro, pista, t) {
+  try { const r = await pede(rota, {carro, pista, tipo: t}); if (r.erro) throw 0; await atualiza(); return true; }
+  catch { erro = "Não consegui guardar a escolha. Tenta outra vez."; mostra(); return false; }
+}
+function comeca(onde) { sitio = onde || E.vivo || E.sitios[0]?.chave || ""; tipo = ""; aTrocar = false; vai("comeca"); }
+
+// só refaz o que mudou, para não perder o foco nem a posição
+function poe(id, dados, faz) {
+  const c = $(id), k = JSON.stringify(dados);
+  if (c.dataset.k === k) return;
+  const foco = c.contains(document.activeElement) && document.activeElement.dataset.f; c.dataset.k = k;
+  c.replaceChildren(...faz().filter(Boolean));
+  if (foco) c.querySelector(`[data-f="${CSS.escape(foco)}"]`)?.focus();
+}
+const topo = (direita) => el("div", {className: "topo"}, el("div", {className: "marca"}, "Driver DNA"), direita);
+const estadoJogo = () => E.estado === "ligado" ? "iRacing ligado" : E.estado === "espera" ? "iRacing aberto" : "iRacing fechado";
+
+function inicio() {
+  const aqui = E.setups.find(noCarro), semSetup = E.vivo && !aqui, h = aqui || (semSetup ? null : E.setups[0]);
+  const s = semSetup && E.sitios.find(x => x.chave === E.vivo), resto = E.setups.filter(x => x !== h);
+  poe("#inicio", [h, s, resto, E.estado, E.vivo], () => {
+    const d = h || s, nome = el("h1", {className: d.nome.length > MAX_CURTO ? "longo" : ""}, d.nome, d.tracado && el("small", {}, d.tracado));
+    const jogo = el("div", {}, E.vivo ? "iRacing ligado, estás neste carro" : estadoJogo());
+    const [prox, bot, faz] = !h ? [d.por_escolher ? "Já há voltas tuas aqui. Falta dizer para que é o setup." : "Ainda não tens setup para este carro e pista.", "Começar um setup", () => comeca(d.chave)]
+      : !h.tipo ? [`${h.voltas} voltas gravadas. Falta dizer para que é o setup.`, "Escolher o tipo", () => abre(h)]
+      : [h.estado + (h.melhor ? `. Melhor volta: ${tempo(h.melhor)}` : ""), "Continuar este setup", () => abre(h)];
+    return [el("div", {className: "heroi " + (h?.tipo || "")},
+        el("div", {className: "largo"}, topo(jogo), el("div", {className: "corpo-h", style: "padding-left:0;padding-right:0"},
+          el("div", {}, nome, el("p", {className: "sub"}, d.carro, h?.para && el("br"), h?.para), el("p", {className: "prox"}, prox), el("button", {className: "bt", "data-f": "heroi", onclick: faz}, bot)), pista(h?.mapa || resto.find(x => x.pista === d.pista)?.mapa)))),
+      el("div", {className: "largo outros"},
+        el("div", {className: "cima"}, el("h2", {}, resto.length ? "Outros setups em desenvolvimento" : "Os teus outros setups aparecem aqui"), h && el("button", {className: "bt vazado", "data-f": "novo", onclick: () => comeca()}, "Começar um setup")),
+        el("ul", {className: "grelha"}, ...resto.map(x => el("li", {}, el("button", {className: "cartao " + x.tipo, "data-f": x.chave, onclick: () => abre(x)},
+          el("div", {className: "cor"}, pista(x.mapa)),
+          el("div", {className: "x"}, el("b", {}, x.nome), el("div", {className: "carro-n"}, x.carro, x.tracado && el("br"), x.tracado), el("div", {className: "tp"}, x.para || "Tipo por escolher"),
+            el("div", {className: "es"}, x.estado), el("div", {className: "es calmo"}, [quando(x.quando), x.melhor && tempo(x.melhor)].filter(Boolean).join(", "))))))))];
+  });
+}
+
+function escolheTipo() {
+  const s = E.sitios.find(x => x.chave === sitio) || E.sitios[0];
+  if (!s) return vai("inicio");
+  sitio = s.chave;
+  poe("#comeca", [s, tipo, aTrocar, E.vivo, E.sitios.map(x => x.chave)], () => {
+    // a corrida que o iRacing indica, com a duração dela; sem isso a corrida é de 1 hora
+    const titulo = k => s.corrida_jogo && s.sugere_tipo === k ? s.corrida_jogo : TIPOS[k][0], doJogo = k => titulo(k) !== TIPOS[k][0], tem = k => s.tipos.includes(k);
+    const troca = el("select", {"aria-label": "Carro e pista", "data-f": "troca", onchange: e => { sitio = e.target.value; tipo = ""; mostra(); }},
+      ...E.sitios.map(x => el("option", {value: x.chave, selected: x.chave === sitio}, `${x.carro} em ${[x.nome, x.tracado].filter(Boolean).join(", ")}`)));
+    const onde = aTrocar ? [troca, el("span", {}, "Para outro carro ou pista, entra lá no iRacing.")]
+      : [el("span", {}, `${s.carro} em ${[s.nome, s.tracado].filter(Boolean).join(", ")}${s.chave === E.vivo ? ", lido do iRacing" : ""}`), el("button", {className: "link", "data-f": "trocar", onclick: () => { aTrocar = true; mostra(); }}, "Trocar")];
+    const vaiPara = async () => {
+      const [carro, p] = s.chave.split("|"), k = tipo, ok = await guarda(tem(k) ? "abrir" : "objetivo", carro, p, doJogo(k) ? "sessao" : k);
+      if (ok) { aberto = {chave: `${s.chave}|${k}`, sitio: s.chave}; ecra = "agora"; vai("setup"); }
+    };
+    return [el("div", {className: "largo"}, topo(el("button", {className: "link", "data-f": "voltar", onclick: () => vai("inicio")}, "Voltar aos setups")), el("div", {className: "comeca"},
+      el("h1", {}, "Para que é este setup?"), el("div", {className: "onde-n"}, ...onde),
+      el("ul", {className: "tipos", role: "radiogroup", "aria-label": "Tipo de setup"}, ...Object.keys(TIPOS).map(k => el("li", {role: "none", className: k},
+        el("button", {role: "radio", "aria-checked": String(tipo === k), "data-f": k, onclick: () => { tipo = k; mostra(); }}, el("h2", {}, titulo(k)), el("h3", {}, TIPOS[k][1]), el("p", {}, TIPOS[k][2]),
+          (tem(k) || s.sugere_tipo === k) && el("p", {className: "tem"}, tem(k) ? "Já tens este setup" : "É o que esta sessão do iRacing indica"))))),
+      el("div", {className: "pe " + tipo}, el("p", {}, s.por_escolher ? `As ${s.por_escolher} voltas que já tens neste carro e pista ficam neste setup.` : "Parte do setup que tens agora na garagem. Podes ter um setup de cada tipo para o mesmo carro e pista."),
+        el("button", {className: "bt", disabled: !tipo, "data-f": "ir", onclick: vaiPara}, !tipo ? "Escolhe um tipo" : `${tem(tipo) ? "Continuar" : "Começar"} setup de ${TIPOS[tipo][3]}`))))];
+  });
+}
+
+// sem relatório para mostrar: a primeira vez, a preparar, ou falta entrar no carro
+function passos(t, sub, lista, botao) {
+  poe("#passos", [t, sub, lista, botao?.[0], E.estado, vista], () => [el("div", {className: "passos"}, vista === "setup" && el("button", {className: "link", "data-f": "voltar", onclick: () => vai("inicio")}, "Todos os setups"),
+    el("h1", {}, t), el("p", {}, sub),
+    lista && el("ol", {}, ...["Abre o iRacing e entra no carro.", "Diz para que é o setup: qualificação, corrida ou endurance.", "Abre a garagem e conduz. A app lê o setup, avalia cada volta e diz-te o que mudar."].map((x, i) =>
+      el("li", {className: !i && E.estado === "ligado" ? "feito" : ""}, el("i", {}, i + 1), el("p", {}, x)))),
+    botao && el("button", {className: "bt", "data-f": "bot", onclick: botao[1]}, botao[0]))]);
 }
 
 function mostra() {
   if (!E) return;
-  topo();
-  const r = E.relatorios, novo = !exemplo && E.novo, setup = !exemplo && !novo && r.setup.existe && E.com_setup > 0, ex = exemplo && r.exemplo.existe && E.ocupado !== "exemplo";
-  const src = ex ? `r/exemplo?${r.exemplo.versao}` : novo ? `r/novo?${E.novo}` : setup ? `r/setup?${r.setup.versao}` : "";
-  quadro.hidden = !src; $("#inicio").hidden = !!src;
-  abas.forEach(b => b.disabled = !src);
+  // entraste noutro carro ou pista com a app aberta: vai para o setup de lá, ou pergunta o tipo
+  if (vivoAntes !== null && E.vivo && E.vivo !== vivoAntes && vista !== "comeca" && aberto?.sitio !== E.vivo) {
+    const s = E.setups.find(noCarro);
+    if (s?.tipo) { aberto = {chave: s.chave, sitio: E.vivo}; vista = "setup"; } else { sitio = E.vivo; tipo = ""; aTrocar = false; vista = "comeca"; }
+  }
+  if (E.vivo || vivoAntes === null) vivoAntes = E.vivo;
+  let src = "", mostrar = vista;
+  if (vista === "exemplo") {
+    if (E.relatorios.exemplo.existe && E.ocupado !== "exemplo") src = `r/exemplo?${E.relatorios.exemplo.versao}`;
+    else passos(E.falhou ? "Não consegui preparar o exemplo" : "A preparar o exemplo", "Demora uns segundos.", false, E.falhou && ["Voltar", () => vai("inicio")]);
+  } else if (vista === "setup") {
+    const s = E.setups.find(x => x.chave === aberto.chave), l = E.sitios.find(x => x.chave === aberto.sitio), falhou = E.falhou === "setup" && !E.ocupado;
+    if (s?.voltas && s.feito && E.relatorios.setup.existe) src = `r/setup?${E.relatorios.setup.versao}`;
+    else if (!s?.voltas && aberto.sitio === E.vivo && E.novo) src = `r/novo?${E.novo}`;
+    else if (!s?.voltas && aberto.sitio !== E.vivo) passos(l ? `Entra em pista em ${l.nome}` : "Entra em pista", `Este setup ainda não tem voltas. Quando entrares no iRacing${l ? ` com o ${l.carro}` : ""}, a app lê a garagem e diz o que mudar.`, false);
+    else passos(falhou ? "Não consegui preparar o setup" : "A preparar o setup", falhou ? "As tuas voltas estão guardadas. Tenta outra vez." : "Demora uns segundos.", false, falhou && ["Tentar outra vez", () => pede("relatorio/setup").then(atualiza)]);
+  } else if (vista === "comeca") { escolheTipo(); if (vista !== "comeca") return; }
+  else if (E.setups.length || E.vivo) inicio();
+  else { mostrar = "passos"; passos("Entra no carro para começar", "Funciona com qualquer carro e pista.", true, ["Ver um exemplo", () => { aberto = null; vista = "exemplo"; pede("relatorio/exemplo").then(atualiza); }]); }
+  if (mostrar === "setup" || mostrar === "exemplo") mostrar = src ? "quadro" : "passos";
+  for (const v of ["inicio", "comeca", "passos", "quadro"]) $("#" + v).hidden = v !== mostrar;
   if (src && quadro.dataset.src !== src) { quadro.dataset.src = src; quadro.contentWindow.location.replace(`${src}#${ecra}`); }
-  if (src) escolheSessao(); else inicio();
-  const f = $("#faixa"), av = exemplo ? "Isto é um exemplo com dados simulados." : E.avisos.join(" ");
-  f.hidden = !av; txt(f.querySelector("span"), av); f.querySelector("button").hidden = !exemplo;
-}
-$("#faixa button").onclick = () => { exemplo = false; mostra(); };
-
-function topo() {
-  const v = $("#vivo"), u = E.ultimas[0], n = E.seguidas;
-  const estado = {ligado: "A gravar", espera: "iRacing aberto", fechado: "iRacing fechado"}[E.estado];
-  v.classList.toggle("erro", !!E.erro);
-  txt(v.querySelector("b"), E.erro || (E.com_setup ? (n ? `${n} ${n === 1 ? "volta limpa" : "voltas limpas"} com este setup` : "Setup por medir") : estado));
-  txt(v.querySelector("span"), E.erro ? "" : !E.com_setup ? (E.estado === "ligado" ? "Cada volta fica guardada" : "Grava sozinha em pista")
-    : E.ocupado === "setup" ? "A atualizar o setup" : E.estado === "ligado" && u ? `${tempo(u.tempo)} ${u.limpa ? "limpa" : MOTIVO[u.motivo] || "não conta"}` : estado);
+  else if (src && aberto && quadro.contentWindow.sessao?.(aberto.chave)) emPista();
+  const av = erro || E.erro || (mostrar === "quadro" && aberto?.sitio !== E.vivo ? "" : E.avisos.join(" "));
+  $("#aviso").hidden = !av; $("#aviso").textContent = av; $("#aviso").classList.toggle("mal", !!(erro || E.erro));
 }
 
-function inicio() {
-  const c = $("#inicio"), falhou = E.falhou && !E.ocupado, b = c.querySelector(".bot");
-  txt(c.querySelector("h1"), E.ocupado ? "A preparar o setup" : falhou ? "Não consegui preparar o setup" : "Entra no carro para começar");
-  txt(c.querySelector("h1 + p"), E.ocupado ? "Demora uns segundos." : falhou ? "As tuas voltas estão guardadas. Tenta outra vez." : "Funciona com qualquer carro e pista.");
-  c.querySelector("ol").hidden = !!(E.ocupado || falhou);
-  c.querySelector("[data-p=jogo]").classList.toggle("feito", E.estado === "ligado");
-  b.hidden = !!E.ocupado; txt(b, falhou ? "Tentar outra vez" : "Ver um exemplo");
-  b.onclick = () => { if (!falhou) exemplo = true; pede("relatorio/" + (falhou ? E.falhou : "exemplo")); };
+function emPista() {  // a linha ao lado dos separadores: as voltas contam para este setup?
+  if (!aberto || !quadro.contentWindow.vivo) return;
+  const s = E.setups.find(noCarro), u = s?.ultima, n = s?.seguidas, aqui = aberto.chave === `${E.vivo}|${E.vivo_tipo}`;
+  quadro.contentWindow.vivo(E.ocupado === "setup" ? "A atualizar o setup" : !E.vivo ? estadoJogo() : !aqui ? "Estás noutro carro ou pista"
+    : !u ? "A gravar para este setup" : `${n} ${n === 1 ? "volta limpa" : "voltas limpas"} assim. Última: ${tempo(u.tempo)}, ${u.limpa ? "limpa" : MOTIVO[u.motivo] || "não conta"}`);
 }
 
 let perdidos = 0;
 async function atualiza() {
-  try { E = await (await fetch("estado")).json(); perdidos = 0; }
-  catch { if (++perdidos > 5) { $("#vivo").classList.add("erro"); txt($("#vivo b"), "A app parou"); txt($("#vivo span"), "Fecha e abre outra vez"); } return; }
+  try { E = await (await fetch("estado")).json(); if (perdidos > 5) erro = ""; perdidos = 0; }
+  catch { if (++perdidos > 5 && E) { erro = "A app parou. Fecha e abre outra vez."; mostra(); } return; }
   mostra();
 }
 addEventListener("contextmenu", e => e.preventDefault());
-window.ecraDoRelatorio(ecra); atualiza(); setInterval(atualiza, 500);
+atualiza(); setInterval(atualiza, 500);
 </script>
 </body>
 </html>
