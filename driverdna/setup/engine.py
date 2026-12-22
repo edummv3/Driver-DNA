@@ -149,6 +149,16 @@ def run(laps, root: Path, pastas=None) -> list[dict]:
                 import traceback
 
                 traceback.print_exc()
+        aderencia = None
+        if last:
+            try:  # depois dos despistes, para contar com a traseira a fugir
+                from .aderencia import por_curva
+
+                aderencia = por_curva([l for l in last.laps if l.meta.get("valid", True)], last.diag, bool(last.cond.get("wet")))
+            except Exception:
+                import traceback
+
+                traceback.print_exc()
         adv = advise(last.diag, latest_setup, table, history, arranque["mudancas"], amort) if last else None
         if last:
             adv["checks"] = conditions_advice(last.cond, latest_setup, table) + adv["checks"]
@@ -181,7 +191,7 @@ def run(laps, root: Path, pastas=None) -> list[dict]:
         results.append({"car": car, "track": track, "spec": table.spec, "table": table, "stints": stints,
                         "last": last, "advice": adv, "history": history, "params": latest_setup,
                         "straight": straight, "arranque": arranque, "completo": completo,
-                        "alturas": als, "aero_conjunto": aero})
+                        "alturas": als, "aero_conjunto": aero, "aderencia": aderencia})
     return results
 
 
