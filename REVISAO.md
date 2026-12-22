@@ -1,3 +1,32 @@
+# Revisão do PR 4 (amortecedores, asa do manual, Garage 61) — 22/12/2026
+
+Feita sobre o ramo do PR 4 (`claude/project-thread-0kq6h3`, commit `4af3ac4`), que contém o PR 3
+e este contém a revisão de baixo. O separador "Outro piloto" já saiu no PR 4 e não foi mexido; as
+correções que só existem no PC (barra traseira repetida, Temerario, biblioteca) também não.
+
+Testes: 180 passam (173 de antes + 7 novos). Os testes das correções 13 e 14 falham sem elas.
+
+| # | Gravidade | Ficheiro | O que acontecia | Correção |
+|---|-----------|----------|-----------------|----------|
+| 13 | Média | `referencia.py` | Uma volta de referência de outro traçado da mesma pista (ex.: variante mais curta) passava: o CSV só traz a posição na volta de 0 a 1 e a app esticava-o ao comprimento da pista do piloto. Só a forma das velocidades a podia apanhar, e duas variantes parecidas enganam-na. Podia então passar a culpa de um sintoma para a condução. | Compara a distância percorrida (quando o ficheiro traz o tempo) e o tempo da volta (do nome do ficheiro ou da Garage 61) com os do piloto: mais de 5% de diferença, a referência não é usada e o diagnóstico fica igual. |
+| 14 | Média | `setup/advisor.py`, `setup/engine.py` | O ecrã Amortecedores podia dizer "estão bem" (medido nas voltas) e o Afinar sugerir mexer na compressão rápida (pela teoria), ou ao contrário do que a medida pede. | Com os amortecedores medidos, o Afinar só sugere a mudança que a medida pede. Por medir, fica como estava. |
+
+Verificado e sem erro: sem referência o diagnóstico não muda; referência feita no vácuo (mais rápida
+só nas retas) não passa a culpa para o piloto (teste novo); sem internet a Garage 61 diz para ver a
+ligação, não volta a perguntar durante 30 min e não prende a telemetria (corre noutro fio); sem
+token não faz pedidos; o token não aparece nas mensagens, nos registos nem nos relatórios, só sai
+cifrado pela conta do Windows (`dados/garage61/token.bin`, inútil noutro PC); a folha refaz-se a
+cada 20 s em menos de 1 ms; carros sem ficheiro do manual e telemetria sem os canais dos
+amortecedores dão "por medir"/"sentido por confirmar" em vez de erro; asa do manual não tira asa com
+a traseira solta nem volta a uma asa já testada e pior.
+
+Só no PC se confirma: a cifra do token (só existe no Windows), a ligação real à Garage 61 (nomes
+dos canais no CSV deles e se trazem o tempo), os canais dos amortecedores nos .ibt reais do
+Corvette e de outro carro, e a primeira leitura de todos os .ibt depois da atualização (a versão
+das alturas mudou, por isso relê-os uma vez; pode demorar uns minutos).
+
+---
+
 # Revisão de erros e ligações — 22/12/2026
 
 Feita sobre o ramo do PR 2 (`claude/project-thread-cq2r1f`, commit `63c6533`), que já tem as

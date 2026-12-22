@@ -169,3 +169,13 @@ td.n,th.n{text-align:right}
 /* fora do papel: o que falta saber, fechado até alguém querer ler */
 .saber{margin:18px 4px 0;color:var(--calmo);font-size:15px}
 .saber li{margin-top:8px;max-width:68ch}
+
+/* volta de outro piloto */
+.bot-ref{display:inline-block;margin-top:16px;background:var(--papel);color:var(--tinta);font-weight:650;border-radius:8px;padding:11px 20px;cursor:pointer}
+.bot-ref:hover{background:#fff}.bot-ref:focus-within{outline:3px solid var(--frente);outline-offset:3px}
+.bot-ref input{position:absolute;width:1px;height:1px;opacity:0}
+.de-outro{display:grid;gap:8px;max-width:74ch;margin-bottom:22px;padding:14px 18px;background:var(--painel);border-radius:10px}
+.saber p{margin-top:8px;max-width:68ch}.saber button{text-decoration:underline;text-underline-offset:3px}
+.g61{margin-top:18px}.g61 button{text-decoration:underline;text-underline-offset:3px}
+.g61 form{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}.g61 label{width:100%;font-weight:600}
+.g61 input{font:inherit;color:var(--texto);background:var(--fundo);border:1px solid var(--neutro);border-radius:6px;padding:9px 12px;width:min(100%,340px)}

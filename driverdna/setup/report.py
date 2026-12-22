@@ -22,6 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..referencia import sinais_setup
 from ..ui import carro as desenho
 from .diagnose import PHASES, THR, voltas_usadas
 from .setup_completo import para_que_serve, perfil
@@ -757,13 +758,36 @@ def _retas(res) -> str:
     return "".join(h)
 
 
+def _de_outro(res, tipos) -> str:
+    """O que a volta de outro piloto acrescenta a este ecrã; vazio se não houver nada que se repita."""
+    diag = res["last"].diag if res.get("last") else None
+    cmp = getattr(diag, "referencia", None)
+    if not cmp or cmp.get("erro"):
+        return ""
+    notas = [f"<b>{_e(s['titulo'])}.</b> {_e(s['texto'])}" for s in sinais_setup(cmp) if s["tipo"] in tipos]
+    if "apoio" in tipos:
+        notas += [f"<b>{_e(_maiuscula(diag.onde(s.corners)))}: é da entrada, não do setup.</b> {_e(_maiuscula(s.driver_cause))}." for s in diag.symptoms if getattr(s, "pela_referencia", False)]
+    return f"<ul class='de-outro'>{''.join(f'<li>{n}</li>' for n in notas)}</ul>" if notas else ""
+
+
+def _garage61(res) -> str:
+    """Ligação à Garage 61, fechada até alguém precisar. Só dentro da app; o token nunca passa pelo relatório."""
+    alvo = f"data-carro='{_e(res['car'])}' data-pista='{_e(res['track'])}'"
+    cmp = getattr(res["last"].diag, "referencia", None) if res.get("last") else None
+    estado = _e(cmp["erro"]) if cmp and cmp.get("erro") else ("A usar uma volta de outro piloto nesta pista." if cmp else "")
+    tira = f"<button data-tira-ref {alvo}>Deixar de usar</button>" if cmp and (cmp.get("info") or {}).get("origem") != "garage61" else ""
+    return ("<details class='saber' data-so-app hidden><summary>Garage 61</summary><p>A app usa voltas de pilotos mais rápidos para perceber melhor o que é do carro e o que é teu.</p>"
+            f"{f'<p>{estado} {tira}</p>' if estado else ''}<div class='g61' data-g61></div>"
+            f"<label class='bot-ref'>Dar uma volta em ficheiro (CSV)<input type='file' accept='.csv,text/csv' data-ref {alvo}></label><p data-ref-msg role='status'></p></details>")
+
+
 def _pg_carro(res) -> str:
     falta = f"<div class='vazio'><h2>Ainda não há voltas que cheguem</h2><p>Faz {ALVO_VOLTAS} voltas limpas com o mesmo setup e a app mostra aqui o que o carro faz em cada curva.</p></div>"
     tem = res.get("last") is not None
-    temas = [("eq", "Equilíbrio", _equilibrio(res) if tem else falta), ("pn", "Pneus", _pneus(res)), ("al", "Alturas", _alturas(res)), ("am", "Amortecedores", _amortecedores(res)), ("re", "Retas", _retas(res) if tem else falta)]
+    temas = [("eq", "Equilíbrio", _de_outro(res, ("apoio", "mecanica")) + _equilibrio(res) if tem else falta), ("pn", "Pneus", _pneus(res)), ("al", "Alturas", _alturas(res)), ("am", "Amortecedores", _amortecedores(res)), ("re", "Retas", _de_outro(res, ("arrasto", "tudo")) + _retas(res) if tem else falta)]
     return ("<div data-grupo><div class='temas' role='tablist'>" +
             "".join(f"<button role='tab' data-abre='{k}' aria-selected='{'false' if i else 'true'}'>{t}</button>" for i, (k, t, _) in enumerate(temas)) + "</div>" +
-            "".join(f"<div data-painel='{k}'{' hidden' if i else ''}>{c}</div>" for i, (k, _, c) in enumerate(temas)) + "</div>")
+            "".join(f"<div data-painel='{k}'{' hidden' if i else ''}>{c}</div>" for i, (k, _, c) in enumerate(temas)) + f"</div>{_garage61(res)}")
 
 
 # -- testes ------------------------------------------------------------------------------

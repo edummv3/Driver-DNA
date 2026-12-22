@@ -124,6 +124,8 @@ class IRacingSource:
         self._meta = {
             "sim": self.sim,
             "car": me.get("CarScreenName") or me.get("CarPath") or "?",
+            "car_id": me.get("CarID"),  # os números do iRacing servem para achar o carro e a pista na Garage 61
+            "track_id": wi.get("TrackID"),
             "car_class": car_class,
             "track": track,
             "track_length": _km(wi.get("TrackLength")),
