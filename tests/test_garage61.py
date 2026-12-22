@@ -51,7 +51,7 @@ def g61(tmp_path, monkeypatch):
     x, comp = m.data, m.meta["track_length"]
     texto = "Speed,LapDistPct,Brake,Throttle,Gear\n" + "\n".join(
         f"{v:.6g},{d / comp:.7g},{b:.4g},{t:.4g},{g:.0f}" for v, d, b, t, g in zip(x["speed"], x["dist"], x["brake"], x["throttle"], x["gear"]))
-    est = {"pedidos": [], "permissoes": ["driving_data"], "voltas": [volta("a/1", m.lap_time - 0.5)], "travao": 0}
+    est = {"pedidos": [], "permissoes": ["driving_data"], "voltas": [volta("a/1", m.lap_time - 0.5)], "travao": 0, "teste": [], "equipa": {"members": [{"slug": "eu"}, {"slug": "colega"}]}}
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -66,13 +66,16 @@ def g61(tmp_path, monkeypatch):
             elif est["travao"]:
                 cod, corpo = 429, {"code": "rate_limited"}
             elif u.path == "/me":
-                corpo = {"slug": "eu", "apiPermissions": est["permissoes"]}
+                corpo = {"slug": "eu", "apiPermissions": est["permissoes"], "teams": [{"id": "e1"}]}
+            elif u.path == "/teams/e1":
+                corpo = est["equipa"]
             elif u.path == "/cars":
                 corpo = {"items": [{"id": 5, "platform": "iracing", "platform_id": "900", "name": m.meta["car"]}]}
             elif u.path == "/tracks":
-                corpo = {"items": [{"id": 6, "platform": "iracing", "platform_id": "901", "name": m.meta["track"], "variant": ""}]}
+                corpo = {"items": [{"id": 6, "platform": "iracing", "platform_id": "901", "name": m.meta["track"], "variant": ""},
+                                   {"id": 7, "platform": "iracing", "platform_id": "902", "name": "Autodromo Nazionale Monza", "variant": "GP"}]}
             elif u.path == "/laps":
-                corpo = {"items": est["voltas"]}
+                corpo = {"items": est["teste"] if "limit=" in u.query else est["voltas"]}
             elif u.path == "/laps/a%2F1/csv":
                 corpo = texto
             else:
@@ -103,7 +106,7 @@ def test_entra_em_pista_e_a_referencia_aparece_sozinha(g61):
     while R.marca(g.dados) == 0 or g._trinco.locked():
         assert time.monotonic() < fim, g.nota
         time.sleep(0.02)
-    rota, q = next(p for p in est["pedidos"] if p[0] == "/laps")
+    rota, q = next(p for p in est["pedidos"] if p[0] == "/laps" and "limit" not in p[1])
     assert q["cars"] == ["5"] and q["tracks"] == ["6"] and float(q["maxLapTime"][0]) == pytest.approx(melhor)
     n = len(est["pedidos"])
     assert not g.procura(meta) and len(est["pedidos"]) == n  # já tem: não volta a perguntar
@@ -163,3 +166,37 @@ def test_sem_internet_explica_e_o_token_nunca_aparece_nos_registos(g61, capsys):
         g.ligar(TOKEN + "x")
     sai = capsys.readouterr()
     assert TOKEN not in sai.out + sai.err + g.nota
+
+
+@pytest.mark.parametrize("quem, telemetria, equipa, diz", [
+    (["eu", "colega"], True, None, "só deixa ver as tuas voltas e as da tua equipa"),
+    ([], True, None, "só deixa ver as tuas voltas e as da tua equipa"),
+    (["eu", "estranho"], True, None, "também voltas de outros pilotos"),
+    (["estranho"], False, None, "nenhum partilha a telemetria"),
+    (["estranho"], True, {"name": "sem lista"}, "não consegui confirmar"),
+])
+def test_ao_colar_a_chave_diz_o_que_ela_deixa_ver(g61, quem, telemetria, equipa, diz):
+    g, est, _, _ = g61
+    est["teste"] = [volta(q, 99.0, driver={"slug": q}, canViewTelemetry=telemetria) for q in quem]
+    est["equipa"] = equipa or est["equipa"]
+    g.ligar(TOKEN)
+    assert diz in g.alcance and g.nota == ""
+    assert diz in G.Garage61(g.dados, g.api).alcance  # continua a saber depois de reabrir a app
+
+
+def test_quando_a_aprovacao_chega_basta_testar_outra_vez(g61):
+    g, est, meta, _ = g61
+    est["voltas"] = []
+    g.ligar(TOKEN)
+    assert not g.procura(meta) and "só deixa ver" in g.alcance
+    est["teste"], est["voltas"] = [volta("estranho", 99.0)], [volta("a/1", g._tentou[(meta["car"], meta["track"])][1] - 0.5)]
+    g.testar()
+    assert "também voltas de outros" in g.alcance and g.procura(meta)
+
+
+def test_teste_que_falha_nao_desliga_a_chave(g61):
+    g, est, _, _ = g61
+    g.ligar(TOKEN)
+    est["travao"] = 40
+    g.testar()
+    assert g.ligado and "ainda não consegui testar" in g.alcance and "esperar" in g.nota

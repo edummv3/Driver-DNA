@@ -59,18 +59,18 @@
       c.dataset.estado = chave;
       const erro = el('p', {className: 'mau', role: 'status'});
       const pede = async (rota, corpo) => {
-        erro.textContent = '';
+        erro.textContent = rota === 'desligar' ? '' : 'A testar a ligação...';
         try {
           const r = await (await fetch('../garage61/' + rota, {method: 'POST', body: JSON.stringify(corpo)})).json();
-          if (r.erro) erro.textContent = r.erro; else g61();
+          erro.textContent = r.erro || ''; if (!r.erro) g61();
         } catch { erro.textContent = 'A app não respondeu. Tenta outra vez.'; }
       };
       if (e.ligado) {
-        c.replaceChildren(el('p', {}, 'Garage 61 ligada. ', el('button', {textContent: 'Desligar', onclick: () => pede('desligar', {})})), el('p', {className: 'calmo', textContent: e.nota}), erro);
+        c.replaceChildren(el('p', {textContent: e.alcance}), el('p', {}, el('button', {textContent: 'Testar outra vez', onclick: () => pede('testar', {})}), ' ', el('button', {textContent: 'Desligar', onclick: () => pede('desligar', {})})), el('p', {className: 'calmo', textContent: e.nota}), erro);
         return;
       }
       const campo = el('input', {type: 'password', autocomplete: 'off', required: true, id: 'g61' + Math.random()});
-      const f = el('form', {}, el('label', {htmlFor: campo.id, textContent: 'Token pessoal da Garage 61'}), campo, el('button', {textContent: 'Ligar'}));
+      const f = el('form', {}, el('label', {htmlFor: campo.id, textContent: 'Chave da Garage 61 (token pessoal)'}), campo, el('button', {textContent: 'Ligar'}));
       f.onsubmit = ev => { ev.preventDefault(); pede('ligar', {token: campo.value}); campo.value = ''; };
       c.replaceChildren(f, erro);
     });

@@ -84,7 +84,7 @@ separa o erro de condução que se repete em todas as voltas do defeito do carro
 retas ou nas curvas rápidas. Sozinha nunca muda a folha. Liga-se em **O carro › Garage 61**, no fundo do ecrã.
 
 - **Automático:** na Garage 61, em *Developer portal › My applications*, pede uma aplicação com a permissão
-  `driving_data` e cola o token pessoal na app. Ao entrares em pista, a app procura uma volta até 2% mais rápida
+  `driving_data` e cola a chave (token pessoal) na app. Ela diz logo se a chave deixa ver só a tua equipa ou também os outros pilotos. Ao entrares em pista, a app procura uma volta até 2% mais rápida
   do que a tua. Por norma a Garage 61 só deixa a app ver as tuas voltas e as dos teus colegas de equipa; para ver
   as outras voltas públicas é preciso a aprovação deles.
 - **À mão:** exporta a volta em CSV na Garage 61 e escolhe o ficheiro na app.

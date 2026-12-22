@@ -29,6 +29,15 @@ API = "https://garage61.net/api/v1"
 MARGEM = 0.02  # a referência é no máximo 2% mais rápida: a do recorde do mundo pouco ensina a quem está longe
 OUTRA_VEZ_S = 1800.0  # sem resultado, só volta a perguntar pela mesma pista passado este tempo
 VALE_S = 7 * 86400.0  # ao fim de uma semana procura uma referência mais recente
+# pistas onde há sempre muitas voltas: se aí não aparecer nenhum desconhecido, é a chave que não deixa ver
+CONHECIDAS = ("monza", "spa", "watkins")
+ALCANCES = {
+    "todos": "A chave funciona e deixa ver também voltas de outros pilotos, com telemetria. A app procura sozinha quando entras em pista.",
+    "tempos": "A chave funciona e deixa ver tempos de outros pilotos, mas nas voltas que testei nenhum partilha a telemetria.",
+    "equipa": "A chave funciona, mas só deixa ver as tuas voltas e as da tua equipa. Para ver as dos outros pilotos falta a Garage 61 aprovar esse acesso.",
+    "incerto": "A chave funciona e deixa ver voltas de outros pilotos, mas não consegui confirmar se são só da tua equipa.",
+    "": "A chave funciona, mas ainda não consegui testar que voltas deixa ver. Carrega em Testar outra vez daqui a pouco.",
+}
 SECO = 5.0  # % de água na pista até à qual a volta conta como em seco
 
 
@@ -101,6 +110,7 @@ class Garage61:
     def __init__(self, dados: Path, api: str = API):
         self.dados, self.api = Path(dados), api
         self.ficheiro = self.dados / "garage61" / "token.bin"
+        self._f_alcance = self.ficheiro.with_name("alcance.txt")
         self.nota = ""  # o que aconteceu na última procura, em palavras do piloto
         self._eu: dict | None = None
         self._listas: dict = {}
@@ -117,17 +127,59 @@ class Garage61:
         """Só guarda o token depois de a Garage 61 o aceitar."""
         token = str(token or "").strip()
         if not re.fullmatch(r"[\x21-\x7e]{8,4000}", token):
-            raise Erro61("Isso não parece um token da Garage 61.")
+            raise Erro61("Isso não parece uma chave da Garage 61.")
         eu = json.loads(self._pede("/me", token=token))
         if "driving_data" not in (eu.get("apiPermissions") or []):
-            raise Erro61("O token funciona, mas falta-lhe a permissão driving_data. Pede-a na página da tua aplicação na Garage 61.")
+            raise Erro61("A chave é válida, mas a Garage 61 ainda não lhe deu acesso às voltas. Falta aprovarem \"Dados de direção\" (driving_data) "
+                         "na tua aplicação. Quando estiver aprovado, cola a chave outra vez.")
         self.ficheiro.parent.mkdir(parents=True, exist_ok=True)
         self.ficheiro.write_bytes(cifra(token))
         self._eu, self.nota = eu, ""
-        self._tentou.clear()
+        self.testar()
+
+    @property
+    def alcance(self) -> str:
+        """Em palavras, o que a chave deixa ver, pelo último teste."""
+        try:
+            return ALCANCES.get(self._f_alcance.read_text(encoding="utf-8"), ALCANCES[""])
+        except OSError:
+            return ALCANCES[""]
+
+    def testar(self) -> None:
+        """Vê que voltas a chave deixa ver. Se o teste falhar, a chave continua ligada e o motivo fica na nota."""
+        self._f_alcance.unlink(missing_ok=True)
+        try:
+            self._eu = json.loads(self._pede("/me"))
+            self._f_alcance.write_text(self._mede_alcance(self._eu), encoding="utf-8")
+            self.nota = ""
+            self._tentou.clear()  # pode ter passado a ver mais: volta a procurar
+        except Erro61 as exc:
+            self.nota = str(exc)
+        except Exception:
+            traceback.print_exc()
+            self.nota = "Houve um problema a ler a resposta da Garage 61."
+
+    def _mede_alcance(self, eu: dict) -> str:
+        """Uma só pesquisa em pistas muito usadas: há voltas de alguém que não seja ele nem um colega de equipa?"""
+        pistas = [str(p["id"]) for p in self._lista("/tracks") if p.get("platform") == "iracing" and _palavras(p.get("name")) & set(CONHECIDAS)]
+        if not pistas:
+            return ""
+        voltas = json.loads(self._pede("/laps", tracks=",".join(pistas), group="driver", limit=200)).get("items") or []
+        meus, sei = {eu.get("slug")}, True
+        for t in eu.get("teams") or []:
+            membros = json.loads(self._pede("/teams/" + urllib.parse.quote(str(t["id"]), safe=""))).get("members")
+            sei = sei and membros is not None  # a equipa pode esconder a lista
+            meus |= {m.get("slug") for m in membros or []}
+        outros = [v for v in voltas if (v.get("driver") or {}).get("slug") and v["driver"]["slug"] not in meus]
+        if not outros:
+            return "equipa"
+        if not sei:
+            return "incerto"
+        return "todos" if any(v.get("canViewTelemetry") for v in outros) else "tempos"
 
     def desligar(self) -> None:
         self.ficheiro.unlink(missing_ok=True)
+        self._f_alcance.unlink(missing_ok=True)
         self._eu, self.nota = None, ""
 
     def _pede(self, rota: str, token: str | None = None, **params) -> bytes:
@@ -149,7 +201,7 @@ class Garage61:
                 self._espera = time.time() + s + 2
                 raise Erro61("A Garage 61 pediu para esperar um pouco. A app volta a tentar sozinha.") from None
             if exc.code == 401:
-                raise Erro61("A Garage 61 não aceitou o token. Cria outro e liga outra vez.") from None
+                raise Erro61("A Garage 61 não aceitou a chave. Copia-a outra vez da página da tua aplicação.") from None
             if exc.code == 403:
                 raise Erro61("A Garage 61 não deixa a app ver isto com a tua conta.") from None
             raise Erro61(f"A Garage 61 respondeu com um erro ({exc.code}).") from None

@@ -111,6 +111,8 @@ class App:
             p = json.loads(corpo)
             if rota == "garage61/ligar":
                 self.g61.ligar(p["token"])
+            elif rota == "garage61/testar":
+                self.g61.testar()
             elif rota == "garage61/desligar":
                 self.g61.desligar()
             elif rota == "referencia/tirar":
@@ -177,7 +179,7 @@ def servidor(app: App) -> tuple[ThreadingHTTPServer, str]:
             elif rota == "estado":
                 self._envia(json.dumps(app.estado(), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
             elif rota == "garage61":
-                self._envia(json.dumps({"ligado": app.g61.ligado, "nota": app.g61.nota}, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                self._envia(json.dumps({"ligado": app.g61.ligado, "alcance": app.g61.alcance if app.g61.ligado else "", "nota": app.g61.nota}, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
             elif rota == "icone.ico":
                 self._envia((AQUI / "icone.ico").read_bytes(), "image/x-icon")
             elif rota.startswith("r/") and rota[2:] in app.ficheiros and app.ficheiros[rota[2:]].exists():
@@ -190,7 +192,7 @@ def servidor(app: App) -> tuple[ThreadingHTTPServer, str]:
             rota = self._rota()
             if rota is None:
                 return
-            if rota in ("referencia", "referencia/tirar", "garage61/ligar", "garage61/desligar"):
+            if rota in ("referencia", "referencia/tirar", "garage61/ligar", "garage61/testar", "garage61/desligar"):
                 n = int(self.headers.get("Content-Length") or 0)
                 if n > referencia.MAX_BYTES:
                     self.close_connection = True
