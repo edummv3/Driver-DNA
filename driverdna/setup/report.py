@@ -802,21 +802,28 @@ def _referencia(res) -> str:
     alvo = f"data-carro='{_e(res['car'])}' data-pista='{_e(res['track'])}'"
     bot = lambda t: f"<label class='bot-ref' data-so-app hidden>{t}<input type='file' accept='.csv,text/csv' data-ref {alvo}></label>"  # noqa: E731
     msg = "<p class='mau' data-ref-msg role='status'></p>"
+    # a ligação à Garage 61 é preenchida pela app (relatorio.js): o token nunca passa pelo relatório
+    g61 = "<div class='g61' data-g61 data-so-app hidden></div>"
     if not cmp:
-        return ("<div class='vazio'><h2>Compara a tua volta com a de um piloto mais rápido</h2><p>Na Garage 61, procura uma volta com o mesmo carro e a mesma pista, "
-                f"abre o menu ao lado de Analyze e escolhe Export to CSV. Depois escolhe aqui esse ficheiro.</p>{bot('Escolher o ficheiro')}{msg}</div>")
-    acoes = f"<div class='acoes-ref'>{bot('Trocar a referência')}<button data-so-app hidden data-tira-ref {alvo}>Tirar</button></div>{msg}"
+        return ("<div class='vazio'><h2>Compara a tua volta com a de um piloto mais rápido</h2><p>Com a Garage 61 ligada, a app procura uma volta sozinha quando entras em pista. "
+                "Também podes escolher tu: na Garage 61, abre o menu ao lado de Analyze numa volta com este carro e esta pista e escolhe Export to CSV.</p>"
+                f"{g61}{bot('Escolher um ficheiro')}{msg}</div>")
+    auto = (cmp.get("info") or {}).get("origem") == "garage61"  # essa é a app que escolhe e troca
+    tira = "" if auto else f"<button data-so-app hidden data-tira-ref {alvo}>Tirar</button>"
+    acoes = f"<div class='acoes-ref'>{bot('Escolher outra volta')}{tira}</div>{msg}{g61}"
     if cmp.get("erro"):
         return f"<div class='vazio'><h2>Não consegui comparar</h2><p>{_e(cmp['erro'])}</p>{acoes}</div>"
     tot = cmp["total"]
     tit = f"Perdes {_n(tot, 2)} s para a referência" if tot >= 0.005 else f"És {_n(-tot, 2)} s mais rápido do que a referência"
+    tc = (cmp.get("info") or {}).get("track_c")
+    temp = f"A referência foi com a pista a {tc:.0f} °C. " if _ok(tc) else ""
     piores = [c for c in sorted(cmp["curvas"], key=lambda c: -c["perde"]) if c["perde"] >= 0.03][:5]
     linhas = "".join(f"<tr><td><b>{_e(_nome_curva(c['m'], res))}</b></td><td class='n'><b>{_n(c['perde'], 2)} s</b></td>"
                      f"<td style='padding-left:28px'>{_e(' '.join(c['dicas']) or 'A diferença está repartida por toda a curva.')}</td></tr>" for c in piores)
     tab = (f"<div class='rolar'><table><tr><th>Onde perdes mais</th><th class='n'>Tempo</th><th style='padding-left:28px'>O que a referência faz de diferente</th></tr>{linhas}</table></div>"
            if linhas else "")
     return (f"<div class='cab'><h1>{tit}</h1><p>A tua melhor volta limpa, {_lap(cmp['eu'].tempo)}, face a {_lap(cmp['ref'].tempo)}. "
-            f"O outro piloto pode ter tido outra temperatura, combustível ou setup. Serve para a condução, não muda as sugestões de setup.</p></div>{_grafico_ref(cmp, res)}{tab}{acoes}")
+            f"{temp}O outro piloto pode ter tido outro combustível ou setup. Serve para a condução, não muda as sugestões de setup.</p></div>{_grafico_ref(cmp, res)}{tab}{acoes}")
 
 
 def _pg_carro(res) -> str:

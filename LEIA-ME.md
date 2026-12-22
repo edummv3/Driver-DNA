@@ -77,6 +77,19 @@ Para ver um exemplo sem conduzir: **`setup-demo.bat`** (Corvette e piloto virtua
 
 **Limites atuais**: os limiares são provisórios até serem afinados com as tuas voltas reais; temperaturas dos pneus só depois de voltar às boxes; alturas ao solo em andamento só se o iRacing gravar esses canais no carro.
 
+## 6. Comparar com outro piloto (Garage 61)
+
+Em **O carro › Outro piloto**, a app compara a tua melhor volta limpa com a de outro piloto, curva a curva.
+Serve para a condução; as sugestões de setup continuam a sair só das tuas voltas.
+
+- **Automático:** na Garage 61, em *Developer portal › My applications*, pede uma aplicação com a permissão
+  `driving_data` e cola o token pessoal na app. Ao entrares em pista, a app procura uma volta até 2% mais rápida
+  do que a tua. Por norma a Garage 61 só deixa a app ver as tuas voltas e as dos teus colegas de equipa; para ver
+  as outras voltas públicas é preciso a aprovação deles.
+- **À mão:** exporta a volta em CSV na Garage 61 e escolhe o ficheiro na app.
+
+O token fica só no teu PC (`dados/garage61/`), cifrado com a tua conta do Windows.
+
 ## O que é medido em cada curva
 
 | Medição | Como (no iRacing) |

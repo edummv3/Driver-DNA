@@ -175,3 +175,6 @@ td.n,th.n{text-align:right}
 .bot-ref:hover{background:#fff}.bot-ref:focus-within{outline:3px solid var(--frente);outline-offset:3px}
 .bot-ref input{position:absolute;width:1px;height:1px;opacity:0}
 .acoes-ref{display:flex;gap:22px;align-items:baseline;margin-top:10px}.acoes-ref button{text-decoration:underline;text-underline-offset:3px}
+.g61{margin-top:18px}.g61 button{text-decoration:underline;text-underline-offset:3px}
+.g61 form{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}.g61 label{width:100%;font-weight:600}
+.g61 input{font:inherit;color:var(--texto);background:var(--fundo);border:1px solid var(--neutro);border-radius:6px;padding:9px 12px;width:min(100%,340px)}

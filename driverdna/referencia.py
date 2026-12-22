@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .storage import _slug
+from .storage import _slug, correcoes
 
 PASTA = "referencias"
 MAX_BYTES = 30_000_000
@@ -259,7 +259,7 @@ def _ficheiro(root: Path, carro: str, pista: str) -> Path:
     return Path(root) / PASTA / f"{_slug(carro)}__{_slug(pista)}.csv"
 
 
-def guardar(root: Path, carro: str, pista: str, nome: str, texto: str) -> None:
+def guardar(root: Path, carro: str, pista: str, nome: str, texto: str, **info) -> None:
     """Uma referência por carro e pista; a nova substitui a anterior. Só guarda se o ficheiro servir."""
     if not carro or not pista:
         raise ErroReferencia("Falta saber o carro e a pista.")
@@ -268,7 +268,31 @@ def guardar(root: Path, carro: str, pista: str, nome: str, texto: str) -> None:
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(texto, encoding="utf-8")
     f.with_suffix(".json").write_text(json.dumps({"nome": Path(nome).name, "car": carro, "track": pista, "tempo": tempo_no_nome(nome),
-                                                  "guardada_em": datetime.now().strftime("%Y-%m-%dT%H:%M:%S")}, ensure_ascii=False, indent=1), encoding="utf-8")
+                                                  "guardada_em": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"), **info}, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def informacao(root: Path, carro: str, pista: str) -> dict | None:
+    """O que se sabe da referência guardada; None se não houver."""
+    f = _ficheiro(root, carro, pista)
+    if not f.exists():
+        return None
+    try:
+        return json.loads(f.with_suffix(".json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def melhor_tempo(root: Path, carro: str, pista: str) -> float | None:
+    """A melhor volta limpa gravada com este carro nesta pista, só pelos metadados."""
+    corrige, tempos = correcoes(root), []
+    for f in Path(root).glob(f"*/{_slug(carro)}/{_slug(pista)}/*.json"):
+        try:
+            m = dict(json.loads(f.read_text(encoding="utf-8")), **corrige.get(f.stem, {}))
+        except (OSError, ValueError):
+            continue
+        if m.get("valid", True) and m.get("lap_time") and f.with_suffix(".csv.gz").exists():
+            tempos.append(float(m["lap_time"]))
+    return min(tempos, default=None)
 
 
 def tirar(root: Path, carro: str, pista: str) -> None:
@@ -287,12 +311,9 @@ def analisar(root: Path, carro: str, pista: str, laps: list) -> dict | None:
     """Comparação da melhor volta limpa com a referência guardada; None se não houver referência.
     {'erro': texto} quando há ficheiro mas não dá para comparar."""
     f = _ficheiro(root, carro, pista)
-    if not f.exists():
+    info = informacao(root, carro, pista)
+    if info is None:
         return None
-    try:
-        info = json.loads(f.with_suffix(".json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        info = {}
     boas = [l for l in laps if l.meta.get("valid", True)]
     try:
         if not boas:

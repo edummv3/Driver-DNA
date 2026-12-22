@@ -23,6 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import referencia
+from .garage61 import Erro61, Garage61
 from .live import Ligacao, resumo
 from .setup.report import documento, estilo
 from .ui.carro import desenha
@@ -41,6 +42,8 @@ class App:
     def __init__(self, dados: Path, saida: Path, ligacao: Ligacao | None = None):
         self.dados, self.saida = Path(dados), Path(saida)
         self.lig = ligacao or Ligacao(self.dados)
+        self.g61 = Garage61(self.dados)
+        self.lig.em_pista = self.g61.em_pista
         self.ocupado = ""  # relatório que está a ser feito
         self.falhou = ""
         self.ficheiros = {"setup": self.saida / "driver-dna-setup.html", "exemplo": BASE / "relatorio-demo" / "driver-dna-setup.html"}
@@ -103,19 +106,23 @@ class App:
         return True
 
     def referencia(self, rota: str, corpo: bytes) -> dict:
-        """Guarda ou tira a volta de outro piloto; o relatório refaz-se sozinho a seguir."""
+        """A volta de outro piloto (o relatório refaz-se sozinho a seguir) e a ligação à Garage 61."""
         try:
             p = json.loads(corpo)
-            if rota == "referencia/tirar":
+            if rota == "garage61/ligar":
+                self.g61.ligar(p["token"])
+            elif rota == "garage61/desligar":
+                self.g61.desligar()
+            elif rota == "referencia/tirar":
                 referencia.tirar(self.dados, p["carro"], p["pista"])
             else:
                 referencia.guardar(self.dados, p["carro"], p["pista"], p.get("nome", ""), p["csv"])
             return {}
-        except referencia.ErroReferencia as exc:
+        except (referencia.ErroReferencia, Erro61) as exc:
             return {"erro": str(exc)}
         except (ValueError, KeyError, TypeError, AttributeError, OSError):
             traceback.print_exc()
-            return {"erro": "Não consegui guardar este ficheiro."}
+            return {"erro": "Não consegui guardar."}
 
     def _gera(self, tipo: str):
         inicio, ok = time.time(), False
@@ -169,6 +176,8 @@ def servidor(app: App) -> tuple[ThreadingHTTPServer, str]:
                 self._envia(documento([app.lig.novo]).replace("</head>", NA_APP, 1).encode("utf-8"), "text/html; charset=utf-8")
             elif rota == "estado":
                 self._envia(json.dumps(app.estado(), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+            elif rota == "garage61":
+                self._envia(json.dumps({"ligado": app.g61.ligado, "nota": app.g61.nota}, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
             elif rota == "icone.ico":
                 self._envia((AQUI / "icone.ico").read_bytes(), "image/x-icon")
             elif rota.startswith("r/") and rota[2:] in app.ficheiros and app.ficheiros[rota[2:]].exists():
@@ -181,7 +190,7 @@ def servidor(app: App) -> tuple[ThreadingHTTPServer, str]:
             rota = self._rota()
             if rota is None:
                 return
-            if rota in ("referencia", "referencia/tirar"):
+            if rota in ("referencia", "referencia/tirar", "garage61/ligar", "garage61/desligar"):
                 n = int(self.headers.get("Content-Length") or 0)
                 if n > referencia.MAX_BYTES:
                     self.close_connection = True
