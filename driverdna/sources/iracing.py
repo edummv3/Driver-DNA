@@ -58,7 +58,7 @@ class IRacingSource:
     sim = "iRacing"
 
     def __init__(self, on_setup=None):
-        self.on_setup = on_setup  # chamado com (carro, parâmetros) sempre que o setup muda
+        self.on_setup = on_setup  # chamado com (carro, parâmetros, info) sempre que o setup muda
         self._rivals: list = []  # (t, carIdx, distância na volta, superfície) dos outros carros
         self._rival_ids: dict = {}  # carIdx -> {"car": ..., "class": ...}
         self._rival_tick = 0
@@ -161,10 +161,9 @@ class IRacingSource:
                         "pista": track}
                 self._meta["setup_nome"] = info["nome"]
                 if self.on_setup:
-                    try:
-                        self.on_setup(self._meta["car"], params, info)
-                    except TypeError:  # quem recebe ainda não conhece o 3.º argumento
-                        self.on_setup(self._meta["car"], params)
+                    # Os dois que recebem (aprendiz da app e SetupLearner do gravar) aceitam o 3.º argumento.
+                    # Antes havia aqui um 'except TypeError' que, com um erro dentro do aprendiz, o chamava duas vezes.
+                    self.on_setup(self._meta["car"], params, info)
         except Exception as exc:  # o gravador nunca pára por causa do setup
             print(f"  (aviso: não consegui ler o setup: {exc})")
 
