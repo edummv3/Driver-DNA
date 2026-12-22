@@ -67,6 +67,103 @@ def dirige(diag, sente: str):
     return replace(diag, symptoms=mesmos)
 
 
+MEXEU = 0.2  # graus: deslocamento do equilíbrio numa zona que já não é a variação normal entre passagens
+
+
+def efeito_previsto(pid: str, de: str, para: str, spec: dict) -> float | None:
+    """Para onde a mudança leva o carro pelo que se sabe da peça: > 0 sai mais de frente, < 0 roda mais (traseira mais solta).
+    None se neste carro não se sabe para que lado anda o número (sem manual)."""
+    from .advisor import R, _click_sign
+    from .params import parse_value
+
+    va, vb = parse_value(de).num, parse_value(para).num
+    if va is None or vb is None or va == vb:
+        return None
+    lado = 1 if vb > va else -1
+    for r in R:
+        if pid not in [f"{r.base}_{l}" if l else r.base for l in r.locs]:
+            continue
+        cs = _click_sign(r, spec, r.base, pid)
+        if cs is None:
+            return None
+        return sum(r.eff.values()) * (1 if cs == lado else -1)
+    return None
+
+
+def _media_mexeu(a, b) -> float | None:
+    """Quanto o equilíbrio mexeu, em média nas zonas medidas nos dois stints (> 0: mais de frente)."""
+    if a is None or b is None:
+        return None
+    d = [b.balance[z] - v for z, v in (a.balance or {}).items()
+         if math.isfinite(v) and z in (b.balance or {}) and math.isfinite(b.balance[z])]
+    return float(np.mean(d)) if d else None
+
+
+def efeito_medido(pid: str, de: str, para: str, stints: list) -> tuple[float, str] | None:
+    """Sem manual: o lado da peça visto num teste anterior em que só ela mudou, no mesmo sentido.
+    Devolve (efeito, texto) ou None se nunca se mediu."""
+    from .params import parse_value
+    from .setup_completo import _diferentes, _grupo
+
+    va, vb = parse_value(de).num, parse_value(para).num
+    if va is None or vb is None or va == vb:
+        return None
+    lado = 1 if vb > va else -1
+    for x, y in zip(stints[:-2], stints[1:-1]):
+        dif = _diferentes(x.params, y.params, list(y.params))
+        if {_grupo(p) for p in dif} != {_grupo(pid)} or pid not in dif:
+            continue
+        a, b = parse_value(dif[pid]).num, y.params[pid].value.num if y.params[pid].value else None
+        if a is None or b is None or (1 if b > a else -1) != lado:
+            continue
+        m = _media_mexeu(getattr(x, "diag", None), getattr(y, "diag", None))
+        if m is not None and abs(m) >= MEXEU / 2:
+            return m, f"no teste de {dif[pid]} para {y.params[pid].value.raw} o carro passou a {'sair mais de frente' if m > 0 else 'rodar mais'}"
+    return None
+
+
+def desfaz(sente: str, testes: list, stints: list, spec: dict) -> tuple[list, tuple | None]:
+    """As mudanças em teste que vão no sentido do que o piloto sente, para voltar só essas ao valor de antes.
+
+    Conta só uma mudança já conduzida (as últimas voltas foram com ela): o que ele sente é desse carro.
+    Primeiro pelo que se sabe da peça; se neste carro não se sabe o lado, pelo que as voltas mostraram
+    (o equilíbrio mexeu-se no sentido da queixa entre o stint de antes e o do teste).
+    Devolve (itens a desfazer, (fase, tipo de curva) onde mais se notou ou None)."""
+    if sente not in ("traseira", "frente") or not testes or len(stints or []) < 2:
+        return [], None
+    sinal = -1 if sente == "traseira" else 1  # traseira: o carro passou a rodar mais (para negativo)
+    ultimo = stints[-1].params
+    conduzidas = [it for it in testes
+                  if all(ultimo.get(pid) is not None and ultimo[pid].value is not None
+                         and ultimo[pid].value.raw.replace(" ", "") == it["por_testar"]["para"].replace(" ", "") for pid in it["pids"])]
+    if not conduzidas:
+        return [], None
+    a, b = getattr(stints[-2], "diag", None), getattr(stints[-1], "diag", None)
+    zona, mexeu = None, 0.0
+    if a is not None and b is not None:
+        for z, v1 in (b.balance or {}).items():
+            v0 = (a.balance or {}).get(z)
+            if v0 is not None and math.isfinite(v0) and math.isfinite(v1) and sinal * (v1 - v0) > mexeu:
+                zona, mexeu = z, sinal * (v1 - v0)
+    sabidas, sem_lado = [], []
+    for it in conduzidas:
+        e = efeito_previsto(it["pids"][0], it["por_testar"]["de"], it["por_testar"]["para"], spec)
+        if e is None:
+            m = efeito_medido(it["pids"][0], it["por_testar"]["de"], it["por_testar"]["para"], stints)
+            if m is not None:
+                e = m[0]
+                it = {**it, "como_se_sabe": m[1]}
+        if e is None:
+            sem_lado.append(it)
+        elif sinal * e > 0:
+            sabidas.append(it)
+    if sabidas:
+        return sabidas, zona if mexeu >= MEXEU else None
+    if sem_lado and mexeu >= MEXEU:
+        return sem_lado, zona
+    return [], None
+
+
 def no_teste(ev: dict, antes: str, depois: str):
     """O resultado de um teste também é o que o piloto sentiu: confortável, a app não manda voltar atrás."""
     ev["sente"] = (antes, depois)

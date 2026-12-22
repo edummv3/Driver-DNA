@@ -27,7 +27,7 @@ from ..pistas import curto
 from ..referencia import sinais_setup
 from ..ui import carro as desenho
 from .advisor import ULTIMOS
-from .conforto import SENTE
+from .conforto import SENTE, desfaz
 from .diagnose import PHASES, THR, voltas_usadas
 from .objetivo import CARGA_L, TIPOS, carga
 from .setup_completo import para_que_serve
@@ -238,6 +238,31 @@ def _sentido_certo(pid, table) -> bool:
     return bool(sp.get("stiffer") or sp.get("more_damping") or (base in ("tc", "abs") and (sp.get("dry") or sp.get("max"))))
 
 
+def _num(x: float) -> str:
+    return f"{x:g}"
+
+
+def _sem_passo(p, tgt, table) -> str:
+    """Se a mudança pode pedir um valor que a app ainda não viu neste carro, diz-o (sem inventar limites)."""
+    if p is None or p.value is None or not p.value.is_number:
+        return ""
+    i = table.info(p)
+    if i.lo is None or i.hi is None or i.options:
+        return ""
+    vistos = f"de {_num(i.lo)} a {_num(i.hi)}" if i.lo != i.hi else f"só {_num(i.lo)}"
+    se_nao = "Se o jogo não deixar, fica em {} e escolhe outra mudança em Afinar."
+    if tgt is not None and tgt.is_number:
+        if tgt.num > i.hi + 1e-9 and not i.hi_known:
+            return f"Ainda não sei se este carro deixa ir acima de {_num(i.hi)}: na tua garagem já vi {vistos}. " + se_nao.format(p.value.raw)
+        if tgt.num < i.lo - 1e-9 and not i.lo_known:
+            return f"Ainda não sei se este carro deixa ir abaixo de {_num(i.lo)}: na tua garagem já vi {vistos}. " + se_nao.format(p.value.raw)
+        return ""
+    if tgt is None and ((p.value.num >= i.hi - 1e-9 and not i.hi_known) or (p.value.num <= i.lo + 1e-9 and not i.lo_known)):
+        return (f"Ainda não sei se há mais um passo nesse sentido: na tua garagem já vi {vistos}. "
+                + se_nao.format(p.value.raw))
+    return ""
+
+
 def _da_sugestao(s, res, porque) -> list[dict]:
     """Uma sugestão pode mexer nas duas rodas do eixo: mostra-se uma linha por eixo."""
     grupos: dict = {}
@@ -253,9 +278,11 @@ def _da_sugestao(s, res, porque) -> list[dict]:
         efeito = re.sub(r".*\((.*)\)$", r"\1", s.remedy.action)
         if not certo:  # sem manual não se sabe para que lado anda o número: diz-se o efeito e o jogo mostra o lado
             tgt, n, nota = None, None, "sentido"
+        aviso = AVISO.get(nota, "" if n is not None else _maiuscula(str(nota)))
+        limite = _sem_passo(p, tgt, res["table"])
         out.append({"pids": pids, "nome": _nome(pids, params=res["params"]), "de": p.value.raw, "para": (tgt.text or tgt.raw) if tgt is not None and not tgt.is_number
                     else tgt.raw if tgt is not None else efeito, "n": n, "serve": _serve(p.pid, res["table"]), "porque": porque if not i else "",
-                    "bom": bom if not i else [], "troca": troca if not i else [], "aviso": AVISO.get(nota, "" if n is not None else _maiuscula(str(nota)))})
+                    "bom": bom if not i else [], "troca": troca if not i else [], "aviso": " ".join(x for x in (aviso, limite) if x)})
     return out
 
 
@@ -301,6 +328,21 @@ def _agora(res) -> dict:
                          f"{al.get('aquecimento', 2)} voltas de cada saída não contam (pneus frios) e a app diz-te assim que as voltas "
                          f"mostrarem se resultou.{feitas} " + al.get("depois", "")}
     testes = [it for it in fc.get("folha") or [] if it.get("por_testar")]
+    if pedido and testes:
+        volta, zona = desfaz(res["sente"], testes, res.get("stints") or [], res["table"].spec)
+        if volta:
+            onde = f" Nas tuas voltas notou-se sobretudo {PH_TXT[zona[0]]} {CL_TXT[zona[1]]}." if zona else ""
+            nomes = _lista(f"{it['nome'].lower()} de {it['por_testar']['de']} para {it['por_testar']['para']}" for it in volta)
+            como = _lista(it["como_se_sabe"] for it in volta if it.get("como_se_sabe"))
+            como = f" Neste carro sabe-se pelas tuas voltas: {como}." if como else ""
+            porque = (f"Disseste: {SENTE[res['sente']].lower()}. A mudança que estás a testar ({nomes}) vai nesse sentido.{como}{onde} "
+                      "Volta só essa ao valor de antes, que o jogo já aceitou; o resto fica.")
+            itens = [_da_folha({**it, "proposto": it["por_testar"]["de"], "porque": porque if not i else "", "aviso": "", "origem": "visto"}, res)
+                     for i, it in enumerate(volta)]
+            fica = [it for it in testes if it["pids"] not in [v["pids"] for v in volta]]
+            frase = ("Só esta. " if len(itens) == 1 else "Só estas. ") + (
+                f"Fica {_lista(it['nome'].lower() + ' em ' + it['atual'] for it in fica)}, que não explica o que sentes." if fica else "O resto do setup fica como está.")
+            return {"titulo": _titulo(itens), "frase": frase, "itens": itens, "folha": True}
     if testes and not mud and not pedido:  # o que lhe dá trabalho não espera pelo veredicto do tempo
         # já aplicaste uma mudança: a app não pede mais nada até haver voltas com ela
         feitas = _lista(f"{it['nome'].lower()} de {it['por_testar']['de']} para {it['por_testar']['para']}" for it in testes)

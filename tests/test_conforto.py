@@ -155,4 +155,7 @@ def test_com_trabalho_a_app_responde_mesmo_com_um_teste_por_decidir(voltas, tmp_
             it.update(muda=False, por_testar={"de": "4", "para": "5"})
     r["completo"]["mudancas"] = []
     assert report.agora({**r, "sente": ""})["titulo"] == "Agora conduz"
-    assert r["advice"]["main"].remedy.base in _bases(report.agora(r)["itens"])
+    # no Corvette a barra da frente de 4 para 5 é mais macia: o carro roda mais, que é o que dá trabalho à traseira.
+    # Com o teste a ir nesse sentido, primeiro desfaz-se só esse (22/12/2026); a sugestão normal fica para depois.
+    ag = report.agora(r)
+    assert [(i["pids"], i["de"], i["para"]) for i in ag["itens"]] == [(["arb_f"], "5", "4")]
