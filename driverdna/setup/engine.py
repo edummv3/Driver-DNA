@@ -139,7 +139,17 @@ def run(laps, root: Path, pastas=None) -> list[dict]:
         if last:
             junta_despistes(last.diag, fugas, len(stints[-1].laps))
             junta_anuladas(last.diag, anuladas(stints[-1].laps, track, stints[-1].laps[0].meta.get("track_length", 0.0)))
-        adv = advise(last.diag, latest_setup, table, history, arranque["mudancas"]) if last else None
+        amort = None
+        if last:
+            try:  # medidos nas voltas, mandam nas sugestões de amortecedores
+                from .amortecedores import estado
+
+                amort = estado(table, track, latest_setup, last.diag)
+            except Exception:
+                import traceback
+
+                traceback.print_exc()
+        adv = advise(last.diag, latest_setup, table, history, arranque["mudancas"], amort) if last else None
         if last:
             adv["checks"] = conditions_advice(last.cond, latest_setup, table) + adv["checks"]
         straight = {"available": False}

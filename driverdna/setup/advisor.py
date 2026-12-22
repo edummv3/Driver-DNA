@@ -588,7 +588,18 @@ def insistencia(history: list, table: SetupTable) -> tuple[int, int]:
 MAX_INSISTE = 2
 
 
-def advise(diag: Diagnosis, params: dict[str, Param], table: SetupTable, history: list | None = None, arranque: list | None = None) -> dict:
+def _amort_medidos(sugg: list, amort: dict | None) -> list:
+    """Com os amortecedores medidos nas voltas (amortecedores.estado), só fica a mudança que a medida pede:
+    senão a app dizia "estão bem" num ecrã e "mexe na compressão" no outro."""
+    if not amort or not amort.get("linhas"):
+        return sugg
+    pede = {(m["pid"], m["para"]) for m in amort.get("mudar") or []}
+    return [s for s in sugg if s.remedy.base not in ULTIMOS
+            or any(tgt is not None and (p.pid, tgt.raw) in pede for p, tgt, _, _ in s.changes)]
+
+
+def advise(diag: Diagnosis, params: dict[str, Param], table: SetupTable, history: list | None = None, arranque: list | None = None,
+           amort: dict | None = None) -> dict:
     from .arranque import sem_choque
 
     tested = set()
@@ -596,7 +607,7 @@ def advise(diag: Diagnosis, params: dict[str, Param], table: SetupTable, history
         for pid, _, _ in h.get("changes", []):
             head, _, tail = pid.rpartition("_")
             tested.add(head if head and tail in ("lf", "rf", "lr", "rr", "f", "r") else pid)
-    sugg = sem_choque(rank_remedies(diag, params, table, tested), arranque or [])
+    sugg = _amort_medidos(sem_choque(rank_remedies(diag, params, table, tested), arranque or []), amort)
     if diag.fugas:  # nada que solte a traseira, em fase nenhuma, enquanto ela foge
         sugg = [s for s in sugg if min(s.remedy.eff.values()) >= 0]
         if float(np.median([f["kmh"] for f in diag.fugas])) > 130:  # a esta velocidade é sobretudo falta de apoio atrás

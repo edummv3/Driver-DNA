@@ -208,3 +208,20 @@ def test_o_ibt_guarda_a_medida_mesmo_sem_alturas(tmp_path):
     alt.atualiza(t, CAR, [tmp_path])
     (s,) = alt._guardado(t).values()
     assert s["resumo"] is None and s["amort"]["frente"]["comp_rapida"] == pytest.approx(0.25, abs=0.12)
+
+
+def test_com_amortecedores_medidos_o_afinar_nao_pede_outra_coisa():
+    """Medidos e bem: nenhuma sugestão de amortecedores. Medidos e a pedir uma mudança: só essa."""
+    from driverdna.setup.advisor import _amort_medidos
+
+    S = SimpleNamespace
+    p = lambda pid: S(pid=pid)  # noqa: E731
+    v = lambda raw: S(raw=raw)  # noqa: E731
+    sug = [S(remedy=S(base="arb"), changes=[(p("arb_f"), v("5"), 1, "")]),
+           S(remedy=S(base="hsc"), changes=[(p("hsc_f"), v("8 clicks"), 3, ""), (p("hsc_r"), v("9 clicks"), 3, "")]),
+           S(remedy=S(base="lsr"), changes=[(p("lsr_r"), v("4 clicks"), -1, "")])]
+    assert _amort_medidos(sug, None) == sug  # por medir: fica tudo
+    bem = {"linhas": [{"estado": "bem"}], "mudar": []}
+    assert [s.remedy.base for s in _amort_medidos(sug, bem)] == ["arb"]
+    pede = {"linhas": [{"estado": "duro"}], "mudar": [{"pid": "hsc_f", "para": "8 clicks"}]}
+    assert [s.remedy.base for s in _amort_medidos(sug, pede)] == ["arb", "hsc"]
