@@ -43,7 +43,7 @@ TO_BASE = {
 }
 
 # O jogo escreve a mesma unidade de formas diferentes conforme a língua.
-UNIDADES = {"degrees": "deg", "°": "deg", "cliques": "clicks", "clique": "clicks", "click": "clicks"}
+UNIDADES = {"degrees": "deg", "°": "deg", "graus": "deg", "grau": "deg", "cliques": "clicks", "clique": "clicks", "click": "clicks"}
 
 _NUM = r"[+-]?\d+(?:\.\d+)?"
 

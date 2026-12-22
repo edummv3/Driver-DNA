@@ -68,6 +68,35 @@ def canon(pid: str) -> str:
     return f"{head}_{MIRROR[tail]}" if head and tail in MIRROR else pid
 
 
+def _junta(a: dict, b: dict) -> None:
+    for k in ("values", "clicks", "texts"):
+        for x in b.get(k, []):
+            if x not in a.setdefault(k, []):
+                a[k].append(x)
+    if isinstance(a.get("values"), list) and all(isinstance(x, (int, float)) for x in a["values"]):
+        a["values"].sort()
+
+
+def _unidades_iguais(data: dict) -> dict:
+    """Tabelas guardadas antes de a app saber que 'graus', '°' e 'cliques' são 'deg' e 'clicks':
+    lê-as com a unidade de agora e junta as que eram a mesma unidade escrita de outra forma."""
+    from .params import UNIDADES
+
+    out: dict = {}
+    for key, e in data.items():
+        if not isinstance(e, dict) or "unit" not in e:
+            out[key] = e
+            continue
+        e = {**e, "unit": UNIDADES.get(e["unit"], e["unit"])}
+        base = key.split("@", 1)[0]
+        alvo = base if base not in out or out[base].get("unit") == e["unit"] else f"{base}@{e['unit']}"
+        if alvo in out:
+            _junta(out[alvo], e)
+        else:
+            out[alvo] = e
+    return out
+
+
 class SetupTable:
     """Tabela aprendida de um carro, guardada em <dados>/setup/<carro>/tabela.json."""
 
@@ -76,7 +105,7 @@ class SetupTable:
         self.path = Path(root) / "setup" / self.spec["id"] / "tabela.json"
         self.data = {}
         if self.path.exists():
-            self.data = json.loads(self.path.read_text(encoding="utf-8"))
+            self.data = _unidades_iguais(json.loads(self.path.read_text(encoding="utf-8")))
         self._last: dict[str, Param] | None = None
         self.evento: tuple[str, str] | None = None  # o que se viu na última leitura: ("aprendido" | "varios", texto)
 
