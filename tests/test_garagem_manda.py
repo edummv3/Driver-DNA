@@ -19,6 +19,9 @@ def test_sem_saber_qual_e_a_causa_volta_as_duas(tmp_path):
     ag = report.agora(_res(tmp_path, _incerto(), "traseira"))
     assert sorted((i["de"], i["para"]) for i in ag["itens"]) == [("-3.7 deg", "-4.0 deg"), ("5", "4")]
     assert "duas" in ag["frase"] and "não sei qual" in ag["frase"]
+    assert all("não sei qual das duas" in i["porque"] for i in ag["itens"])  # nenhuma linha fica sem motivo
+    linhas = [report._mudanca(k, i, _res(tmp_path, _incerto(), "traseira")) for k, i in enumerate(ag["itens"], 1)]
+    assert all("<summary>Porquê</summary><p>Disseste" in x for x in linhas)
 
 
 def test_com_uma_so_mudanca_volta_essa(tmp_path):

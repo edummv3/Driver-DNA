@@ -304,7 +304,7 @@ def agora(res) -> dict:
     ag = _agora(res)
     testes = [it for it in (res.get("completo") or {}).get("folha") or [] if it.get("por_testar")]
     if res.get("sente") in ("traseira", "frente") and testes and not any(m["pids"] == it["pids"] for m in ag["itens"] for it in testes):
-        em = _lista(f"{it['nome'].lower()} de {it['por_testar']['de']} para {it['por_testar']['para']}" for it in testes)
+        em = _lista(f"{it['nome'].lower()} de {_v(it['por_testar']['de'])} para {_v(it['por_testar']['para'])}" for it in testes)
         onde = "depois" if ag["itens"] else "frase"
         ag[onde] = " ".join(x for x in (ag.get(onde), f"Continua por decidir o que já estavas a testar: {em}.") if x)
     if res.get("sente") != "bem" or (res.get("completo") or {}).get("alvo"):  # um plano escolhido com o piloto segue
@@ -336,26 +336,28 @@ def _agora(res) -> dict:
     if pedido and testes:
         volta, zona = desfaz(res["sente"], testes, res.get("stints") or [], res["table"].spec)
         if volta:
-            onde = f" Nas tuas voltas notou-se sobretudo {PH_TXT[zona[0]]} {CL_TXT[zona[1]]}." if zona else ""
-            nomes = _lista(f"{it['nome'].lower()} de {it['por_testar']['de']} para {it['por_testar']['para']}" for it in volta)
-            como = _lista(it["como_se_sabe"] for it in volta if it.get("como_se_sabe"))
-            como = f" Neste carro sabe-se pelas tuas voltas: {como}." if como else ""
             incerto = any(it.get("sem_certeza") for it in volta)
-            porque = (f"Disseste: {SENTE[res['sente']].lower()}, e ainda estás a testar {nomes}. " + (
-                      "Não sei qual das duas é a causa, por isso volta as duas" if len(volta) > 1 else "Ainda não sei se é isso, por isso volta primeiro") +
-                      " ao setup de antes, que o jogo já aceitou e tu já conduziste.") if incerto else (
-                      f"Disseste: {SENTE[res['sente']].lower()}. A mudança que estás a testar ({nomes}) vai nesse sentido.{como}{onde} "
-                      "Volta só essa ao valor de antes, que o jogo já aceitou; o resto fica.")
-            itens = [_da_folha({**it, "proposto": it["por_testar"]["de"], "porque": porque if not i else "", "aviso": "", "origem": "visto"}, res)
-                     for i, it in enumerate(volta)]
+            onde = f" Nas tuas voltas notou-se sobretudo {PH_TXT[zona[0]]} {CL_TXT[zona[1]]}." if zona else ""
+            disse = f"Disseste: {SENTE[res['sente']].lower()}."
+
+            def motivo(it) -> str:  # cada linha explica-se sozinha: no ecrã o porquê abre-se linha a linha
+                esta = f"{it['nome'].lower()} de {_v(it['por_testar']['de'])} para {_v(it['por_testar']['para'])}"
+                if incerto:
+                    outras = _lista(x["nome"].lower() for x in volta if x is not it)
+                    duvida = f"Mudaste também {outras} e não sei qual das duas é a causa" if outras else "Ainda não sei se é isso"
+                    return f"{disse} Estás a testar {esta}. {duvida}, por isso volta primeiro ao valor de antes, que o jogo já aceitou e tu já conduziste."
+                como = f" Neste carro sabe-se pelas tuas voltas: {it['como_se_sabe']}." if it.get("como_se_sabe") else ""
+                return f"{disse} A mudança que estás a testar ({esta}) vai nesse sentido.{como}{onde} Volta ao valor de antes, que o jogo já aceitou."
+
+            itens = [_da_folha({**it, "proposto": it["por_testar"]["de"], "porque": motivo(it), "aviso": "", "origem": "visto"}, res) for it in volta]
             fica = [it for it in testes if it["pids"] not in [v["pids"] for v in volta]]
             frase = (("São as duas mudanças que estás a testar: não sei qual é a causa, por isso volta ao setup que tinhas antes do teste." if len(itens) > 1 else
                       "Volta ao setup que tinhas antes do teste.") + " O resto fica como está.") if incerto else ("Só esta. " if len(itens) == 1 else "Só estas. ") + (
-                f"Fica {_lista(it['nome'].lower() + ' em ' + it['atual'] for it in fica)}: primeiro vê-se se era só isto." if fica else "O resto do setup fica como está.")
+                f"Fica {_lista(it['nome'].lower() + ' em ' + _v(it['atual']) for it in fica)}: primeiro vê-se se era só isto." if fica else "O resto do setup fica como está.")
             return {"titulo": _titulo(itens), "frase": frase, "itens": itens, "folha": True}
     if testes and not mud and not pedido:  # o que lhe dá trabalho não espera pelo veredicto do tempo
         # já aplicaste uma mudança: a app não pede mais nada até haver voltas com ela
-        feitas = _lista(f"{it['nome'].lower()} de {it['por_testar']['de']} para {it['por_testar']['para']}" for it in testes)
+        feitas = _lista(f"{it['nome'].lower()} de {_v(it['por_testar']['de'])} para {_v(it['por_testar']['para'])}" for it in testes)
         return {"titulo": "Agora conduz", "itens": [], "folha": True,
                 "frase": f"Já mudaste {feitas}. Conduz à vontade sem mexer em mais nada: a app compara com as voltas de antes "
                          "e diz-te assim que houver resposta. Só pede para voltar atrás se as voltas o mostrarem."}
