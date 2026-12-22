@@ -3,8 +3,9 @@
 Abre-se pelo atalho do ambiente de trabalho (pythonw -m driverdna.app), sem
 janela de comandos. O aspeto está em janela.html, servido só para este PC
 (127.0.0.1, com uma chave no endereço) e mostrado pelo Edge numa janela própria,
-com perfil à parte. Quando essa janela fecha, a app termina. Os relatórios são
-feitos num processo à parte para nunca atrapalhar a gravação.
+com perfil à parte. Fechar essa janela não pára a gravação: a app só termina com
+o botão Sair. Os relatórios são feitos num processo à parte para nunca atrapalhar
+a gravação.
 """
 
 from __future__ import annotations
@@ -69,7 +70,7 @@ class App:
 
     def _atualiza_sozinho(self):
         """Com a janela aberta, o relatório acompanha as voltas e a garagem sem ninguém pedir."""
-        if self.ocupado or not self._res.get("com_setup"):
+        if self.ocupado or self.parar.is_set() or not self._res.get("com_setup"):
             return
         r, dados = self._relatorio("setup"), self._dados_de()
         if (not r["existe"] or r["antigo"]) and self._feito_para != dados:
@@ -281,13 +282,15 @@ def _registo():
     print(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} app aberta")
 
 
-def _ja_aberta() -> bool:
-    """Duas apps a gravar duplicavam as voltas: a segunda só traz a primeira para a frente."""
+def _ja_aberta(fundo: bool = False) -> bool:
+    """Duas apps a gravar duplicavam as voltas: a segunda só traz a primeira para a frente (nunca com --fundo)."""
     k, u = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.windll.user32
     k.CreateMutexW.restype = ctypes.c_void_p
     _ja_aberta.mutex = k.CreateMutexW(None, False, "DriverDNA.App")
     if ctypes.get_last_error() != 183:  # ERROR_ALREADY_EXISTS
         return False
+    if fundo:  # quem abre a janela é sempre o piloto
+        return True
     u.FindWindowW.restype = ctypes.c_void_p
     h = u.FindWindowW(None, TITULO)
     if h:
@@ -310,7 +313,7 @@ def main(argv=None) -> int:
     p.add_argument("--saida", type=Path, default=BASE / "relatorio")
     p.add_argument("--fundo", action="store_true", help="só grava, sem abrir a janela (arranque do Windows)")
     a = p.parse_args(argv)
-    if _ja_aberta():
+    if _ja_aberta(a.fundo):
         return 0
     if sys.stdout is None:
         _registo()
@@ -325,8 +328,8 @@ def main(argv=None) -> int:
         app.parar.wait()  # continua a gravar depois de fechares a janela
     finally:
         ENDERECO.unlink(missing_ok=True)
+        app.lig.terminar(60)  # primeiro acabam de se guardar as voltas; a janela só se fecha quando a app deixa de responder
         s.shutdown()
-        app.lig.terminar()
     return 0
 
 

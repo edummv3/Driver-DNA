@@ -16,6 +16,7 @@ iframe{flex:1;border:0;width:100%;background:var(--fundo)}
 .largo{max-width:1240px;margin:0 auto;padding:0 44px}
 .topo{display:flex;justify-content:space-between;align-items:baseline;gap:24px;padding-top:20px;font-weight:600}
 .marca{font-size:20px;font-weight:800;font-stretch:118%}
+.topo>:last-child{display:flex;flex-wrap:wrap;gap:6px 26px;justify-content:flex-end}
 .link{font-weight:650;text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:2px}
 
 /* o setup de agora */
@@ -58,9 +59,15 @@ iframe{flex:1;border:0;width:100%;background:var(--fundo)}
 .tipos [aria-checked=true],.tipos [aria-checked=true]:hover{background:var(--c);color:var(--tinta)}.tipos [aria-checked=true] h2{color:inherit}
 .pe{display:flex;justify-content:space-between;align-items:center;gap:28px;margin-top:26px}.pe p{color:var(--calmo);max-width:60ch}
 
+/* sair */
+dialog{background:var(--painel);color:var(--texto);border:0;border-radius:6px;padding:30px 34px;width:min(540px,calc(100vw - 40px))}
+dialog::backdrop{background:#0d0c12b8}
+dialog h2{font-size:34px;font-stretch:80%}dialog p{margin-top:12px;font-size:18px}
+dialog .botoes{display:flex;flex-wrap:wrap;gap:14px;margin-top:26px}
+
 /* primeira vez */
 .passos{padding-top:9vh;max-width:760px;margin:0 auto;padding-left:44px;padding-right:44px}
-.passos h1{font-size:58px;font-stretch:78%}.passos .link{margin-bottom:22px}.passos>p{font-size:20px;color:var(--calmo);margin-top:10px}
+.passos h1{font-size:58px;font-stretch:78%}.passos .link{margin-bottom:22px}.passos .cima{display:flex;justify-content:space-between;gap:24px}.passos .cima .link:last-child{margin-left:auto}.passos>p{font-size:20px;color:var(--calmo);margin-top:10px}
 .passos ol{margin:30px 0;display:grid;gap:16px}
 .passos li{display:grid;grid-template-columns:38px 1fr;gap:16px;align-items:start;font-size:19px}
 .passos li i{width:36px;height:36px;border-radius:50%;background:var(--alto);display:grid;place-items:center;font-style:normal;font-weight:750}
@@ -75,6 +82,13 @@ iframe{flex:1;border:0;width:100%;background:var(--fundo)}
 <div class="vista" id="comeca" hidden></div>
 <div class="vista" id="passos" hidden></div>
 <iframe id="quadro" title="Setup" hidden></iframe>
+<dialog id="sair" aria-labelledby="sair-t">
+  <h2 id="sair-t">Sair e desligar a app?</h2>
+  <p>Desligada, não grava voltas. As que já tens ficam guardadas.</p>
+  <p id="sair-volta">Se estiveres a meio de uma volta, essa não fica.</p>
+  <p class="calmo">Para continuar a gravar, fecha só a janela.</p>
+  <div class="botoes"><button class="bt" id="sair-sim">Sair</button><button class="bt vazado" id="sair-nao">Cancelar</button></div>
+</dialog>
 <script>
 const $ = s => document.querySelector(s), ECRAS = ["agora", "folha", "afinar", "carro", "testes"];
 const tempo = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(3).padStart(6, "0")}`.replace(".", ",");
@@ -131,7 +145,8 @@ function poe(id, dados, faz) {
   c.replaceChildren(...faz().filter(Boolean));
   if (foco) c.querySelector(`[data-f="${CSS.escape(foco)}"]`)?.focus();
 }
-const topo = (direita) => el("div", {className: "topo"}, el("div", {className: "marca"}, "Driver DNA"), direita);
+const botaoSair = () => el("button", {className: "link", "data-f": "sair", onclick: sair}, "Sair");
+const topo = (direita) => el("div", {className: "topo"}, el("div", {className: "marca"}, "Driver DNA"), el("div", {}, direita, botaoSair()));
 const estadoJogo = () => E.estado === "ligado" ? "iRacing ligado" : E.estado === "espera" ? "iRacing aberto" : "iRacing fechado";
 
 function inicio() {
@@ -182,14 +197,36 @@ function escolheTipo() {
 
 // sem relatório para mostrar: a primeira vez, a preparar, ou falta entrar no carro
 function passos(t, sub, lista, botao) {
-  poe("#passos", [t, sub, lista, botao?.[0], E.estado, vista], () => [el("div", {className: "passos"}, vista === "setup" && el("button", {className: "link", "data-f": "voltar", onclick: () => vai("inicio")}, "Todos os setups"),
+  poe("#passos", [t, sub, lista, botao?.[0], E?.estado, vista, desligar], () => [el("div", {className: "passos"}, el("div", {className: "cima"}, vista === "setup" && el("button", {className: "link", "data-f": "voltar", onclick: () => vai("inicio")}, "Todos os setups"), !desligar && botaoSair()),
     el("h1", {}, t), el("p", {}, sub),
     lista && el("ol", {}, ...["Abre o iRacing e entra no carro.", "Diz para que é o setup: qualificação, corrida ou endurance.", "Abre a garagem e conduz. A app lê o setup, avalia cada volta e diz-te o que mudar."].map((x, i) =>
       el("li", {className: !i && E.estado === "ligado" ? "feito" : ""}, el("i", {}, i + 1), el("p", {}, x)))),
     botao && el("button", {className: "bt", "data-f": "bot", onclick: botao[1]}, botao[0]))]);
 }
 
+// Sair desliga a app toda, também a gravação. Só se diz que está desligada quando ela deixa de responder,
+// e isso só acontece depois de guardadas as voltas.
+let desligar = "";
+function sair() { $("#sair-volta").hidden = E?.estado !== "ligado"; $("#sair").showModal(); }
+$("#sair-nao").onclick = () => $("#sair").close();
+$("#sair-sim").onclick = async () => {
+  $("#sair").close(); desligar = "a guardar"; erro = ""; mostra();
+  const pedido = await pede("sair").then(() => true, () => false);
+  for (;;) {
+    try { await (await fetch("estado", {signal: AbortSignal.timeout(3000)})).json(); }
+    catch (e) { if (e.name === "TimeoutError") continue; break; }  // demorar não é estar desligada
+    if (!pedido) { desligar = ""; erro = "Não consegui desligar a app. Tenta outra vez."; return mostra(); }
+    await new Promise(r => setTimeout(r, 250));
+  }
+  desligar = "feito"; mostra(); window.close();
+};
+
 function mostra() {
+  if (desligar) {
+    passos(desligar === "feito" ? "A app está desligada" : "A desligar", desligar === "feito" ? "Não está a gravar voltas. Podes fechar esta janela. Para voltar, abre o atalho Driver DNA." : "A guardar o que falta. Demora uns segundos.", false);
+    for (const v of ["inicio", "comeca", "passos", "quadro", "aviso"]) $("#" + v).hidden = v !== "passos";
+    return;
+  }
   if (!E) return;
   // entraste noutro carro ou pista com a app aberta: vai para o setup de lá, ou pergunta o tipo
   if (vivoAntes !== null && E.vivo && E.vivo !== vivoAntes && vista !== "comeca" && aberto?.sitio !== E.vivo) {
@@ -227,9 +264,10 @@ function emPista() {  // a linha ao lado dos separadores: as voltas contam para 
 
 let perdidos = 0;
 async function atualiza() {
+  if (desligar) return;
   try { E = await (await fetch("estado")).json(); if (perdidos > 5) erro = ""; perdidos = 0; }
   catch { if (++perdidos > 5 && E) { erro = "A app parou. Fecha e abre outra vez."; mostra(); } return; }
-  mostra();
+  if (!desligar) mostra();
 }
 addEventListener("contextmenu", e => e.preventDefault());
 atualiza(); setInterval(atualiza, 500);

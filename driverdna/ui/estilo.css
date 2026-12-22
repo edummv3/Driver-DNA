@@ -34,7 +34,7 @@ h3{font-size:17px;font-weight:650}
 .todos{font-weight:650;text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:2px;margin-bottom:6px;font-size:16px}
 .todos:hover{text-decoration-thickness:3px}
 .faixa-s .pista{height:92px;width:auto;max-width:220px;stroke-width:7}
-.feito{grid-column:3;text-align:right;font-size:16px;font-weight:550}.feito>b{font-size:20px;font-weight:700}
+.feito{grid-column:3;text-align:right;font-size:16px;font-weight:550}.feito>b{display:block;font-size:20px;font-weight:700}
 .feito .melhor b{font-size:20px;font-weight:700}
 .faixa-s select{background:transparent;border:2px solid var(--tinta);border-radius:6px;padding:3px 8px;max-width:420px;margin-bottom:6px;font-weight:600}
 .faixa-s option{color:var(--texto);background:var(--painel)}

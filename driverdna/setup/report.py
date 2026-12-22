@@ -1034,7 +1034,7 @@ def _faixa_topo(res, todas, demo) -> str:
     mapa = f"<svg class='pista' viewBox='0 0 {m['w']} {m['h']}' aria-hidden='true'><path d='{m['d']}'/></svg>" if m else ""
     return (f"<header class='faixa-s'><div class='dentro'><div class='quem'><button class='todos' data-so-app data-todos hidden>Todos os setups</button>{outros}"
             f"<h1>{_e(nome)}{f' <small>{_e(volta_a)}</small>' if volta_a else ''}</h1><p>{_e(res['car'])}</p></div>{mapa}"
-            f"<div class='feito'><b>{_e('Exemplo' if demo else o.get('nome') or 'Tipo por escolher')}</b>{f'<p>{_e(cond)}</p>' if cond else ''}"
+            f"<div class='feito'><button class='todos' data-so-app data-sair hidden>Sair</button><b>{_e('Exemplo' if demo else o.get('nome') or 'Tipo por escolher')}</b>{f'<p>{_e(cond)}</p>' if cond else ''}"
             + ("<p>Não são voltas tuas</p>" if demo else f"<p class='melhor'>Melhor volta <b>{_lap(t)}</b></p>" if t else "") +
             f"</div></div></header><div class='barra'><nav class='seps' role='tablist' aria-label='Ecrãs'>{seps}</nav><p class='vivo' data-vivo role='status'></p></div>")
 

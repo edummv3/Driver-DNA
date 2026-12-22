@@ -24,6 +24,7 @@
   window.vivo = (txt, erro) => todos('[data-vivo]').forEach(p => { if (p.textContent !== txt) p.textContent = txt; p.classList.toggle('erro', !!erro); });
   document.addEventListener('click', e => {
     if (e.target.closest('[data-todos]')) return parent.todosOsSetups();
+    if (e.target.closest('[data-sair]')) return parent.sair();
     const b = e.target.closest('[data-ir]');
     if (b) return ir(b.dataset.ir);
     const t = e.target.closest('[data-abre]');
