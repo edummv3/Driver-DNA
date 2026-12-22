@@ -29,6 +29,9 @@ from .diagnose import THR, Diagnosis, voltas_usadas
 from .params import CORNER_PT, Param, diff, parse_value
 from .table import SetupTable, _mm, canon, clicks_for_amount, equivalencia
 
+# Ordem dos guias de setup: asa, alturas, molas, barras, diferencial e só no fim os amortecedores.
+ULTIMOS = ("lsc", "lsr", "hsc", "hsr")
+
 PROFILE = {"mec": {"lenta": 1.0, "media": 0.7, "rapida": 0.4},
            "aero": {"lenta": 0.1, "media": 0.5, "rapida": 1.0},
            "tudo": {"lenta": 1.0, "media": 1.0, "rapida": 1.0}}
@@ -304,7 +307,7 @@ def rank_remedies(diag: Diagnosis, params: dict[str, Param], table: SetupTable, 
         if used and rem.base in used:
             score *= 0.8
         out.append(Suggestion(rem, score, changes, targets, sorted(set(side))))
-    out.sort(key=lambda s: -s.score)
+    out.sort(key=lambda s: (s.remedy.base in ULTIMOS, -s.score))
     # uma sugestão por parâmetro base (a melhor)
     seen, uniq = set(), []
     for s in out:
@@ -352,7 +355,7 @@ def combine(diag: Diagnosis, sugg: list[Suggestion]) -> list[Suggestion]:
         feitos = {t.key for s in juntas for t in s.targets}
         melhor = None
         for c in sugg[1:]:
-            if c in juntas or c.remedy.rank > 2 or any(n is None for _, _, n, _ in c.changes):
+            if c in juntas or c.remedy.rank > 2 or c.remedy.base in ULTIMOS or any(n is None for _, _, n, _ in c.changes):
                 continue
             com = rems + [c.remedy]
             depois = pior(com)
@@ -599,7 +602,7 @@ def advise(diag: Diagnosis, params: dict[str, Param], table: SetupTable, history
         if float(np.median([f["kmh"] for f in diag.fugas])) > 130:  # a esta velocidade é sobretudo falta de apoio atrás
             for s in sugg:
                 s.score *= 2.0 if s.remedy.profile == "aero" else 1.0
-            sugg.sort(key=lambda s: -s.score)
+            sugg.sort(key=lambda s: (s.remedy.base in ULTIMOS, -s.score))
     n, lado = insistencia(history, table)
     parado = None
     if not diag.fugas and n >= MAX_INSISTE and sugg and np.sign(sum(sugg[0].remedy.eff.values())) == lado:
