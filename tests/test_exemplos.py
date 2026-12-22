@@ -81,9 +81,9 @@ def test_tabela_dos_manuais_so_como_ponto_de_partida(tmp_path):
 
     assert perfil_manual("Circuit de Spa-Francorchamps - Grand Prix Pits")["apoio"] == "médio"
     assert perfil_manual("Pista Inventada") is None
-    assert perfil("Autodromo Nazionale Monza")["apoio"] == "baixo"  # o perfil escrito (testado em pista) continua a mandar
+    assert perfil("Autodromo Nazionale Monza")["apoio"] == "médio"  # como no manual; a asa continua a ser a testada em pista
     table = SetupTable(tmp_path, CAR)
     f = gerar(CAR, "Circuit de Spa-Francorchamps - Grand Prix Pits", {"track_c": 25, "wet": False}, _setup(wing="6.5°"), table, [])
-    assert f["perfil"]["manual"] and any("manuais do iRacing" in x for x in f["nao_sei"])
+    assert f["perfil"]["manual"] and any("manual do iRacing pede apoio médio" in x for x in f["nao_sei"])
     asa = next(it for it in f["folha"] if it["nome"] == "Asa traseira")
-    assert not asa["muda"]  # o "médio" do manual, sozinho, não pede mais asa
+    assert not asa["muda"]  # o manual não dá graus: sem um setup do jogo carregado, não se inventam
