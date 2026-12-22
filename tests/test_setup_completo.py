@@ -90,7 +90,7 @@ def test_cambagem_nao_muda_com_temperaturas_de_poucas_voltas(tmp_path):
     curto = _stint(atual, [109.5, 109.6])  # só 2 voltas: o interior a 14 °C não conta ainda
     f = gerar(CAR, TRACK, {"track_c": 47}, atual, table, [curto])
     cam = next(it for it in f["folha"] if it["nome"] == "Cambagem dianteira")
-    assert not cam["muda"] and "só 2 voltas" in cam["porque"]
+    assert not cam["muda"] and "estabilizado" in cam["porque"]
 
 
 def test_sem_voltas_nao_inventa(tmp_path):

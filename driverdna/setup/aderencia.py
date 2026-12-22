@@ -93,7 +93,7 @@ def por_curva(laps, diag, molhado: bool = False) -> dict:
     laps = voltas_usadas(laps)
     # a versão anterior da app não gravava a carga; parado ou a andar a direito tem de dar a gravidade
     if not laps or any("vert_acc" not in l.data for l in laps) or not 8 < np.median(np.concatenate([l.data["vert_acc"] for l in laps])) < 13:
-        return nada("Faltam voltas gravadas com a versão nova da app, que já lê o peso em cima dos pneus. Faz 8 voltas limpas.")
+        return nada("Faltam voltas gravadas com a versão nova da app, que já lê o peso em cima dos pneus.")
     por: dict = {}
     for p in diag.passes:
         x = _passagem(laps[p.lap].data, p.apex_dist)

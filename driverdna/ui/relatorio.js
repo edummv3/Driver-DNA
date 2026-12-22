@@ -17,7 +17,7 @@
     const s = todos('.sessao').find(x => x.dataset.chave === chave);
     if (!s) return false;
     todos('.sessao').forEach(x => x.hidden = x !== s);
-    todos('.contexto select').forEach(x => x.value = chave);
+    todos('.contexto select:not([data-objetivo])').forEach(x => x.value = chave);
     return true;
   };
   document.addEventListener('click', e => {
@@ -29,9 +29,20 @@
     marca([...grupo.children], t);
     todos('[data-painel]', raiz).forEach(p => p.hidden = p.dataset.painel !== t.dataset.abre);
   });
-  document.addEventListener('change', e => { if (e.target.matches('.contexto select')) sessao(e.target.value); });
+  document.addEventListener('change', e => { if (e.target.matches('.contexto select:not([data-objetivo])')) sessao(e.target.value); });
   // Volta de outro piloto: só dentro da app, porque é ela que guarda o ficheiro.
-  if (parent !== window) todos('[data-so-app]').forEach(e => e.hidden = false);
+  if (parent !== window) { todos('[data-so-app]').forEach(e => e.hidden = false); todos('[data-so-ficheiro]').forEach(e => e.hidden = true); }
+  // Para que é o setup: a app guarda e refaz o relatório sozinha.
+  document.addEventListener('change', async e => {
+    const s = e.target;
+    if (!s.matches('[data-objetivo]')) return;
+    const msg = s.closest('.contexto').querySelector('[data-obj-msg]');
+    msg.className = 'calmo'; msg.textContent = 'A atualizar...';
+    try {
+      const r = await (await fetch('../objetivo', {method: 'POST', body: JSON.stringify({carro: s.dataset.carro, pista: s.dataset.pista, tipo: s.value})})).json();
+      if (r.erro) throw 0;
+    } catch { msg.className = 'mau'; msg.textContent = 'Não consegui guardar. Tenta outra vez.'; }
+  });
   const envia = async (el, rota, corpo) => {
     const msg = el.closest('details').querySelector('[data-ref-msg]');
     msg.textContent = 'A guardar...';

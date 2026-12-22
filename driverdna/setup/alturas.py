@@ -333,7 +333,7 @@ def conjunto(params: dict, table, al: dict | None, diag, retas=None, ref=None, s
     _, ef, et = atual
     if diag is None or not igual(atual, medido):
         return res("por_medir", "Ainda por medir com este setup",
-                   "As últimas voltas medidas foram com outra asa ou outras alturas. Faz pelo menos 3 voltas limpas com este setup e a app volta a medir.", viu)
+                   "As últimas voltas medidas foram com outra asa ou outras alturas. A app volta a medir quando conduzires com este setup.", viu)
 
     dt, df = eq[1], -eq[0]  # mm que valem 1 grau de asa
     lo_t = table.limites(atras)[0]
@@ -345,6 +345,8 @@ def conjunto(params: dict, table, al: dict | None, diag, retas=None, ref=None, s
     pode_asa = asa_min is not None and wing.value.num - 1 >= asa_min - 1e-9
     pode_tras = lo_t is not None and et - dt >= lo_t + FOLGA_LEGAL_MM and al["tras_min"] - dt >= TRAS_MIN_MM
     estado, med = _nas_rapidas(diag)
+    if estado in ("leve", "neutro") and any(cl == "rapida" for _, cl in getattr(diag, "por_medir", ())):
+        estado = ""  # ainda varia demais de volta para volta para se tirar apoio com base nisto
     perde = _perde_na_reta(diag, retas, ref)
     if al["toque_pct"] >= TOQUE_PCT:
         viu.append(f"A frente toca no chão {_num(al['toque_pct'])}% do tempo.")
@@ -394,6 +396,7 @@ def conjunto(params: dict, table, al: dict | None, diag, retas=None, ref=None, s
 
 def _ja_testado(stints, asa, frente, tras, asa0, frente0, tras0) -> float | None:
     """Segundos a que ficou esta combinação, se já foi andada em condições parecidas e foi pior do que a atual."""
+    from .objetivo import diferenca
     from .setup_completo import _medias
 
     def media(a, f, r):
@@ -402,10 +405,10 @@ def _ja_testado(stints, asa, frente, tras, asa0, frente0, tras0) -> float | None
             if igual(plataforma(to_raw_dict(s.params)), (a, f, r)) and not (s.cond or {}).get("wet"):
                 m = _medias(s)
                 if m["n"] >= 3:
-                    ms.append((m["media_top"], m.get("track_c")))
+                    ms.append((m["media_top"], m.get("track_c"), s))
         return ms
 
-    pares = [(n - v) for n, cn in media(asa, frente, tras) for v, cv in media(asa0, frente0, tras0)
-             if cn is None or cv is None or abs(cn - cv) <= 6]
+    pares = [(n - v) for n, cn, sn in media(asa, frente, tras) for v, cv, sv in media(asa0, frente0, tras0)
+             if (cn is None or cv is None or abs(cn - cv) <= 6) and not diferenca(sv, sn)]
     d = float(np.median(pares)) if pares else 0.0
     return d if d > IGUAL_S else None

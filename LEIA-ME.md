@@ -38,7 +38,7 @@ Duplo clique em **`demo.bat`**. Cria voltas de um piloto virtual em 3 carros do 
 2. Conduz normalmente (treino, qualificação ou corrida). Cada volta completa aparece na janela e fica guardada em `dados\`.
 3. Fecha a janela ou carrega em Ctrl+C quando acabares.
 
-Para a análise fazer sentido: pelo menos **8–10 voltas limpas** com o mesmo carro na mesma pista. Cada combinação carro + pista é analisada à parte. A primeira volta é descartada se começares a gravar a meio. Uma volta com saída de pista, incidente (x) ou passagem pelas boxes fica marcada como inválida.
+A análise fica mais segura com cada volta limpa que fizeres com o mesmo carro na mesma pista. Não há um número mínimo a cumprir. Cada combinação carro + pista é analisada à parte. A primeira volta é descartada se começares a gravar a meio. Uma volta com saída de pista, incidente (x) ou passagem pelas boxes fica marcada como inválida.
 
 ## 4. Ver o relatório
 
@@ -61,9 +61,9 @@ Há 11 GT3 com ficheiro tirado do manual oficial do iRacing (`driverdna/setup/ca
 Sem isto a app sugere na mesma, mas nos parâmetros sem salto conhecido diz só "1 clique" e lê o valor depois. Nunca sugere um valor que o jogo não tenha.
 
 **Em cada sessão**
-1. Abre o `gravar.bat` e faz **pelo menos 8 voltas limpas** com o mesmo setup. No fim, volta às boxes (assim a app lê as temperaturas e pressões dos pneus).
+1. Abre o `gravar.bat` e conduz com o mesmo setup. No fim, volta às boxes (assim a app lê as temperaturas e pressões dos pneus).
 2. Duplo clique em **`setup.bat`**. Abre `relatorio\driver-dna-setup.html`, com os mesmos cinco ecrãs da app.
-3. Faz a mudança, grava mais 8 voltas e corre o `setup.bat` outra vez. O separador **Testes** diz se melhorou (tempo e comportamento) ou se deves voltar ao valor anterior.
+3. Faz a mudança, conduz outra vez e corre o `setup.bat` outra vez. O separador **Testes** diz se melhorou (tempo e comportamento) ou se deves voltar ao valor anterior.
 
 Para ver um exemplo sem conduzir: **`setup-demo.bat`** (Corvette e piloto virtuais; o relatório avisa que os dados são simulados).
 
@@ -74,6 +74,10 @@ Para ver um exemplo sem conduzir: **`setup-demo.bat`** (Corvette e piloto virtua
 **Condições**: cada volta guarda a temperatura do ar e da pista, a chuva e se a pista está molhada. Um teste antes/depois só conta se a pista estiver a ±6 °C e com o mesmo seco/molhado. Com chuva a app confere os pneus de chuva e o ABS e o TC pela gama de chuva do manual de cada carro; com pista quente avisa para as pressões e para mais apoio (manual p. 22).
 
 **Como mede o comportamento**: compara o volante que dás com o que a curva pedia (distância entre eixos × curvatura real, tirada da rotação do carro). A desmultiplicação da direção é estimada a partir das tuas voltas. Perto do limite, volante a mais = a frente satura (subviragem); a menos ou contra-brecagem = a traseira sai (sobreviragem). Depois compara cada passagem com as tuas entradas (velocidade de entrada, travão a virar, rapidez no acelerador) para separar o que é do carro e o que é da condução.
+
+**Sem número de voltas**: a app avalia cada volta e só propõe uma mudança quando o efeito se repete de volta para volta e é maior do que a tua variação normal (intervalo de 95%). Um defeito grande prova-se em poucas voltas; um pequeno demora mais, e até lá a app diz que ainda não sabe. As 2 primeiras voltas de cada saída são de aquecimento e não provam nada. Se houver mudanças na asa, nas alturas ou nas molas, as outras esperam pela medida nova.
+
+**Para que é o setup**: escolhe no topo "Setup para" qualificação, corrida de 1 hora ou endurance. O iRacing só sugere. Com isso a app calcula o combustível pelo teu consumo e mostra à parte o que é só teoria. Nada disto muda a folha sozinho, e tempos feitos com cargas de combustível muito diferentes (mais de 8 L) não contam como teste de setup.
 
 **Aderência em cada curva** (O carro › Equilíbrio): mostra quanta aderência usas a meio de cada curva, face ao máximo que já tiraste do carro com o mesmo setup. Conta com o apoio aerodinâmico e com a inclinação da pista (peso medido nos pneus, `VertAccel`). Se há margem e o carro está equilibrado, é condução. Se o carro sai de frente ou a traseira foge por causa dele, é setup. Com pista molhada, poucas curvas ou voltas gravadas antes desta versão, diz que não sabe. 100% não é o limite absoluto do pneu. Não muda as sugestões de setup.
 

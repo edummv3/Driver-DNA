@@ -24,14 +24,15 @@ import numpy as np
 
 from ..referencia import sinais_setup
 from ..ui import carro as desenho
+from .advisor import ULTIMOS
 from .diagnose import PHASES, THR, voltas_usadas
+from .objetivo import CARGA_L, TIPOS, carga
 from .setup_completo import para_que_serve, perfil
 from .straights import _corner_before
 from .table import ARRASTADOS, canon
 
 UI = Path(__file__).resolve().parent.parent / "ui"
 ECRAS = [("agora", "Agora"), ("folha", "Folha de setup"), ("afinar", "Afinar"), ("carro", "O carro"), ("testes", "Testes")]
-ALVO_VOLTAS = 8
 SETA = "<svg class='seta' viewBox='0 0 22 14' aria-label='passa a'><path d='M1 7H20M14 1l6 6-6 6'/></svg>"
 PH_TXT = {"entrada": "a entrar", "meio": "no meio", "saida": "a sair"}
 CL_TXT = {"lenta": "das curvas lentas", "media": "das curvas médias", "rapida": "das curvas rápidas"}
@@ -270,10 +271,13 @@ def agora(res) -> dict:
         frase = ("Faz todas antes de saíres: foram escolhidas para funcionar em conjunto." if len(itens) > 1 else "Só esta. O resto do setup fica como está.")
         if fc.get("alvo") and fc["alvo"].get("nota"):
             frase = f"{fc['alvo']['titulo']} {fc['alvo']['nota']}".strip()
-        return {"titulo": _titulo(itens), "frase": frase, "itens": itens, "folha": True}
+        mais, depois = _acrescenta(res, itens)
+        if mais:
+            frase = "Faz todas antes de saíres."
+        return {"titulo": _titulo(itens + mais), "frase": frase, "itens": itens + mais, "folha": True, "depois": depois}
     if last is None or adv is None:
         return {"titulo": "Conduz primeiro com este setup", "itens": [], "folha": False,
-                "frase": f"Ainda não há voltas limpas que cheguem para saber o que este carro pede. Faz {ALVO_VOLTAS} seguidas sem mexer no setup."}
+                "frase": "Ainda não há voltas limpas para saber o que este carro pede. A app avalia cada volta e diz aqui quando houver alguma coisa a mudar."}
     s = adv["main"]
     if s is None and adv.get("parado"):
         p = adv["parado"]
@@ -283,7 +287,14 @@ def agora(res) -> dict:
                 "frase": f"Já fizeste {p['n']} testes seguidos para {alvo} e nenhum mudou o carro ou o tempo de forma que se consiga medir. "
                          f"Insistir no mesmo sentido só arrisca {risco}."}
     if s is None:
-        return {"titulo": "O setup está bom, não mexas", "itens": [], "folha": False,
+        duvidas, zonas = getattr(last.diag, "por_confirmar", None) or [], getattr(last.diag, "por_medir", None) or []
+        if duvidas or zonas:
+            t = duvidas[0] if duvidas else None
+            visto = (f"Parece que {_sintoma(t.kind, t.phase, t.cls)[0].lower()}{_sintoma(t.kind, t.phase, t.cls)[1:]}, mas ainda não se repete o suficiente para mexer no setup. " if t else
+                     f"Até agora nada pede uma mudança, mas {PH_TXT[zonas[0][0]]} {CL_TXT[zonas[0][1]]} as tuas passagens ainda variam muito entre si. ")
+            return {"titulo": "Ainda não há dados que cheguem para mudar", "itens": [], "folha": False,
+                    "frase": visto + "Continua a conduzir: a app avalia cada volta e acrescenta aqui a mudança quando houver prova."}
+        return {"titulo": "O setup está pronto, não mexas", "itens": [], "folha": False, "pronto": True,
                 "frase": "O carro está equilibrado em todas as curvas que a app mediu."}
     porque = ""
     if s.targets:
@@ -296,6 +307,30 @@ def agora(res) -> dict:
               "Compensa a primeira, que sozinha podia piorar o carro " + "; ".join(f"{PH_TXT[p]} {CL_TXT[c]}" for p, c in zonas) + ".")
         itens += _da_sugestao(x, res, pq)
     return {"titulo": _titulo(itens), "itens": itens, "folha": False, "frase": porque if len(itens) == 1 else "Faz todas antes de saíres: a app mede o resultado do conjunto."}
+
+
+EQUILIBRIO = ("wing", "front_flap", "ride_height", "arb", "spring", "diff_preload", "diff_faces", "toe", "toe_front")
+
+
+def _acrescenta(res, itens) -> tuple[list, str]:
+    """(mudanças que as voltas já provaram e se juntam às da folha, o que tem de esperar e porquê).
+
+    Primeiro a asa e as molas, depois as barras: com a folha a mexer no equilíbrio, o que se mediu com o setup
+    antigo deixa de valer e a mudança espera pela medida nova."""
+    adv, last = res.get("advice") or {}, res.get("last")
+    sugg = [s for s in [adv.get("main"), *(adv.get("together") or [])] if s is not None and s.targets]
+    ja = {canon(pid) for m in itens for pid in m["pids"]}
+    sugg = [s for s in sugg if s.remedy.base not in ULTIMOS and not any(canon(p.pid) in ja for p, *_ in s.changes)]
+    if not sugg or last is None:
+        return [], ""
+    if any(_partes(pid)[0] in EQUILIBRIO for m in itens for pid in m["pids"]):
+        nomes = _lista(dict.fromkeys(_nome([p.pid for p, *_ in s.changes], params=res["params"]).lower() for s in sugg))
+        return [], f"As tuas voltas também apontam para mexer em {nomes}. Fica para depois: as mudanças acima mexem no mesmo equilíbrio e a app volta a medir."
+    out = []
+    for s in sugg:
+        t = s.targets[0]
+        out += _da_sugestao(s, res, f"{_sintoma(t.kind, t.phase, t.cls)} ({last.diag.onde(t.corners)}), {_freq(t.consistency)}. {_maiuscula(s.remedy.why)}.")
+    return out, ""
 
 
 def _titulo(itens) -> str:
@@ -356,12 +391,13 @@ def _ultimo(res) -> str:
     cls, txt = _resultado(ev)
     if not cls:
         return ""
+    varias = len(_juntas(ev["changes"])) > 1
     if ev.get("revert"):
         volta = _lista(f"{_nome(p, params=res['params'])} em {_v(a)}" for p, a, _ in _juntas(ev["changes"]))
-        txt = f"A última mudança não resultou. Volta a pôr {volta}."
+        txt = f"{'As últimas mudanças, em conjunto, não resultaram' if varias else 'A última mudança não resultou'}. Volta a pôr {volta}."
         ic = "M2 2l14 14M16 2L2 16"
     else:
-        txt = f"A última mudança resultou: {_n(abs(ev.get('delta') or 0), 2)} s mais rápido por volta." if ev["verdict"] == "melhorou" else "A última mudança deixou o carro mais equilibrado, com o mesmo tempo."
+        txt = f"{'As últimas mudanças, em conjunto, resultaram' if varias else 'A última mudança resultou'}: {_n(abs(ev.get('delta') or 0), 2)} s mais rápido por volta." if ev["verdict"] == "melhorou" else "A última mudança deixou o carro mais equilibrado, com o mesmo tempo."
         ic = "M2 9l5 6L16 3"
     return (f"<div class='ultimo {cls}'><svg viewBox='0 0 18 18' aria-hidden='true'><path d='{ic}' fill='none' stroke='currentColor' stroke-width='3'/></svg>"
             f"<p>{_e(txt)} <button data-ir='testes'>Ver testes</button></p></div>")
@@ -369,7 +405,6 @@ def _ultimo(res) -> str:
 
 def _pg_agora(res, ag) -> str:
     acesas = {i: [p for pid in m["pids"] for p in desenho.pecas_de(pid)] for i, m in enumerate(ag["itens"], 1)}
-    usadas = getattr(getattr(res.get("last"), "diag", None), "laps_used", 0)
     h = [f"<div class='agora'>{desenho.desenha(res['car'], acesas, 'O carro visto de cima, com as peças a mudar acesas', asa='wing' in res['params'])}<div>{_ultimo(res)}<div class='papel'>",
          f"<h1>{_e(ag['titulo'])}</h1><p class='intro'>{_e(ag['frase'])}</p>"]
     avisos = [a["txt"] for a in (res.get("arranque") or {}).get("avisos", [])]
@@ -377,9 +412,10 @@ def _pg_agora(res, ag) -> str:
         h.append("<ul class='avisos'>" + "".join(f"<li>{_e(t)}</li>" for t in avisos) + "</ul>")
     if ag["itens"]:
         h.append("<ol class='mudas'>" + "".join(_mudanca(i, m, res) for i, m in enumerate(ag["itens"], 1)) + "</ol>")
-        h.append(f"<p class='depois'>Aplica na garagem e faz {ALVO_VOLTAS} voltas limpas. A app diz se resultou.</p>")
-        if not ag["folha"] and usadas < ALVO_VOLTAS:
-            h.append(f"<p class='nota calmo'>Isto vem de só {usadas} voltas limpas. Com {ALVO_VOLTAS} a escolha é mais segura.</p>")
+        junto = " Feitas ao mesmo tempo, o resultado vale para o conjunto e não para cada uma." if len(ag["itens"]) > 1 else ""
+        h.append(f"<p class='depois'>Aplica na garagem e conduz. A app avalia cada volta e diz aqui se resultou.{junto}</p>")
+        if ag.get("depois"):
+            h.append(f"<p class='nota calmo'>{_e(ag['depois'])}</p>")
     fugas = getattr(getattr(res.get("last"), "diag", None), "fugas", None)
     if fugas:
         h.append(f"<p class='nota calmo'>A traseira fugiu {len(fugas)} {'vez' if len(fugas) == 1 else 'vezes'} neste stint. Primeiro prende-se a traseira, a velocidade vem depois.</p>")
@@ -447,12 +483,44 @@ def _pg_folha(res, ag) -> str:
             secs.append(f"<section class='sec'><h2 class='{e}'>{t}</h2>{''.join(linha(pids, e) for pids in grupos[e].values())}</section>")
     n = len(ag["itens"])
     frase = (f"{'A linha pintada é a que muda' if n == 1 else f'As {n} linhas pintadas são as que mudam'}. O resto já está como deve ficar. " if n else
-             "Está tudo como deve ficar. " if res.get("last") is not None else
+             "Está tudo como deve ficar. " if ag.get("pronto") else
+             "Por agora fica assim: ainda não há prova nas tuas voltas para mudar mais nada. " if res.get("last") is not None else
              "É o que tens agora no carro. Depois das primeiras voltas a app marca aqui o que deve mudar. ")
     if not secs:
         return "<div class='vazio'><h2>Ainda não há folha</h2><p>Abre a garagem no iRacing com este carro para a app ler o setup.</p></div>"
     return (f"<div class='cab'><h1>Folha de setup</h1><p>{frase}Está pela ordem da garagem do jogo. Carrega numa linha para ver para que serve.</p></div>"
-            f"<div class='papel folha'>{''.join(secs)}</div>")
+            f"{_objetivo(res, ag)}<div class='papel folha'>{''.join(secs)}</div>")
+
+
+def _objetivo(res, ag) -> str:
+    """O que o objetivo (qualificação, corrida, endurance) quer dizer, com o que é medido separado do que é teoria."""
+    o = (res.get("completo") or {}).get("objetivo")
+    if not o:
+        return ""
+    if not o["linhas"]:
+        return "<div class='obj'><p>Diz em cima para que é o setup e a app calcula o combustível com as tuas voltas.</p></div>"
+    rot = {"medido": "Medido nas tuas voltas", "nao_sei": "Ainda não sei", "teoria": "Só teoria, não muda a folha"}
+    linhas = list(o["linhas"])
+    if ag.get("pronto") and o["tipo"] != "qualificacao" and not o["evoluiu"]:  # só no fim, nunca antes de o setup estar pronto
+        linhas.insert(-1, ("nao_sei", "O setup está pronto. Quando quiseres confirmá-lo, faz uma saída longa, como na corrida: a app vê se o carro muda do princípio para o fim."))
+    fuel = res["params"].get("fuel")
+    teste = f"<p class='calmo'>Enquanto testas o setup, deixa os {_e(_v(fuel.value.raw))} que tens: só assim os tempos se comparam.</p>" if fuel is not None and fuel.value else ""
+    return (f"<section class='obj'><h2>{_e(o['nome'])}</h2><dl>" + "".join(f"<div><dt class='{k}'>{rot[k]}</dt><dd>{''.join(f'<p>{_e(t)}</p>' for q, t in linhas if q == k)}</dd></div>" for k in rot if any(q == k for q, _ in linhas)) + f"</dl>{teste}</section>")
+
+
+def _escolhe_objetivo(res) -> str:
+    """'Setup para' no topo: só a app o pode guardar; no ficheiro aberto à parte fica o texto."""
+    o = (res.get("completo") or {}).get("objetivo")
+    if not o:
+        return ""
+    marca = "sessao" if o["da_sessao"] else o["tipo"]
+    # a corrida desta sessão, com a duração dela, se não for uma das da lista
+    sessao = o["nome"] if o["da_sessao"] else o["corrida_jogo"] if o["corrida_jogo"] not in TIPOS.values() else ""
+    lista = [("", "escolhe"), *TIPOS.items(), *([("sessao", sessao)] if sessao else [])]
+    ops = "".join(f"<option value='{k}'{' selected' if marca == k else ''}>{_e(t)}</option>" for k, t in lista)
+    sugere = f"<span data-so-app hidden>O iRacing indica: {_e(o['sugere'])}</span>" if o["sugere"] and o["sugere"] != o["nome"] else ""
+    return (f"<label data-so-app hidden>Setup para <select data-objetivo data-carro='{_e(res['car'])}' data-pista='{_e(res['track'])}'>{ops}</select></label>{sugere}"
+            f"<span class='mau' role='status' data-obj-msg></span>" + (f"<span data-so-ficheiro>Setup para: {_e(o['nome'])}</span>" if o["nome"] else ""))
 
 
 # -- afinar ------------------------------------------------------------------------
@@ -637,7 +705,7 @@ def _pneus(res) -> str:
     rows = {r["c"]: r for r in ty.get("rows", [])}
     if not ty.get("available") or not rows:
         return ("<div class='vazio'><h2>Ainda não há temperaturas dos pneus</h2>"
-                "<p>O iRacing só as mostra quando entras nas boxes. Faz pelo menos 5 voltas seguidas e volta às boxes.</p></div>")
+                "<p>O iRacing só as mostra quando entras nas boxes. Aparecem aqui da próxima vez que lá fores.</p></div>")
     temps = [r[k] for r in rows.values() for k in ("inner", "mid", "outer")]
     lo, hi = min(temps), max(temps)
     h = ["<svg viewBox='0 0 520 470' class='pneus' role='img' aria-label='Temperaturas e pressões dos quatro pneus'>",
@@ -822,7 +890,7 @@ def _garage61(res) -> str:
 
 
 def _pg_carro(res) -> str:
-    falta = f"<div class='vazio'><h2>Ainda não há voltas que cheguem</h2><p>Faz {ALVO_VOLTAS} voltas limpas com o mesmo setup e a app mostra aqui o que o carro faz em cada curva.</p></div>"
+    falta = f"<div class='vazio'><h2>Ainda não há voltas que cheguem</h2><p>Conduz com o mesmo setup e a app mostra aqui o que o carro faz em cada curva.</p></div>"
     tem = res.get("last") is not None
     temas = [("eq", "Equilíbrio", _de_outro(res, ("apoio", "mecanica")) + _equilibrio(res) if tem else falta), ("pn", "Pneus", _pneus(res)), ("al", "Alturas", _alturas(res)), ("am", "Amortecedores", _amortecedores(res)), ("re", "Retas", _de_outro(res, ("arrasto", "tudo")) + _retas(res) if tem else falta)]
     return ("<div data-grupo><div class='temas' role='tablist'>" +
@@ -848,6 +916,9 @@ def _grafico_voltas(stints) -> str:
         h.append(f"<path class='g' d='M{esq} {y(t):.1f}H{W}'/><text x='{esq - 12}' y='{y(t) + 5:.1f}' text-anchor='end'>{_lap(t)[:-2]}</text>")
         t += passo
     larg = (W - esq) / len(grupos)
+    cargas = [carga(s) for s, _ in grupos]
+    sabidas = [q for q in cargas if q is not None]
+    difere = bool(sabidas) and max(sabidas) - min(sabidas) > CARGA_L  # tempos com pesos diferentes: diz-se ao pé de cada um
     for i, (s, ts) in enumerate(grupos):
         x0 = esq + i * larg + larg * 0.14
         dx = min(34, larg * 0.72 / max(len(ts) - 1, 1))
@@ -858,7 +929,7 @@ def _grafico_voltas(stints) -> str:
                  f"<text class='v' x='{x0 - 10:.1f}' y='18'>{_lap(med)}</text>")
         c = s.cond.get("track_c")
         rot = "setup atual" if i == len(grupos) - 1 else f"setup {i + 1}"
-        h.append(f"<text x='{x0 - 10:.1f}' y='{H - 14}'>{rot}{f', pista {c:.0f} °C' if _ok(c) else ''}</text>")
+        h.append(f"<text x='{x0 - 10:.1f}' y='{H - 14}'>{rot}{(f', {c:.0f} °C' if difere else f', pista {c:.0f} °C') if _ok(c) else ''}{f', {cargas[i]:.0f} L' if difere and cargas[i] is not None else ''}</text>")
     return "".join(h) + "</svg>"
 
 
@@ -866,7 +937,7 @@ def _pg_testes(res) -> str:
     hist = res["history"]
     graf = _grafico_voltas(res["stints"])
     if not hist:
-        return (f"<div class='cab'><h1>Ainda não mudaste nada</h1><p>Faz a mudança do ecrã Agora e {ALVO_VOLTAS} voltas limpas. A comparação aparece aqui.</p></div>{graf}")
+        return (f"<div class='cab'><h1>Ainda não mudaste nada</h1><p>Faz a mudança do ecrã Agora e conduz. A comparação aparece aqui.</p></div>{graf}")
     linhas = []
     for ev in reversed(hist[-6:]):
         cls, txt = _resultado(ev)
@@ -877,15 +948,19 @@ def _pg_testes(res) -> str:
         dt = f"{'+' if d > 0 else '−'}{_n(abs(d), 2)} s" if d is not None else "–"
         ca, cb = (ev.get("cond_before") or {}), (ev.get("cond_after") or {})
         nota = ""
-        if ev.get("revert"):
+        if ev.get("incomparavel"):
+            nota = ev["incomparavel"]
+        elif ev.get("revert"):
             nota = "Volta ao valor anterior."
         elif not cls:
             if (ev.get("why") or "").startswith("Condições"):
                 nota = f"A pista mudou de {ca['track_c']:.0f} para {cb['track_c']:.0f} °C." if _ok(ca.get("track_c")) and _ok(cb.get("track_c")) and ca.get("wet") == cb.get("wet") else "Um foi em seco e o outro em molhado."
             elif d is None:
-                nota = "Faltam voltas limpas: são precisas pelo menos 3."
+                nota = "Ainda não há voltas limpas dos dois lados, com os pneus quentes."
             else:
-                nota = "A diferença é menor do que a variação normal das tuas voltas."
+                nota = "A diferença ainda é menor do que a variação normal das tuas voltas."
+        if len(mud) > 1 and cls:
+            nota = f"{nota} Vale para as {len(mud)} mudanças juntas, não para cada uma.".strip()
         linhas.append(f"<tr><td><ul class='lista-m'>{lis or '<li>Nada</li>'}</ul></td><td class='n'><b>{dt}</b></td><td><span class='res {cls}'>{txt}</span>{f'<small>{_e(nota)}</small>' if nota else ''}</td></tr>")
     return (f"<div class='cab'><h1>O que cada setup fez ao teu tempo</h1><p>Cada ponto é uma volta limpa e o traço é o teu ritmo com esse setup. Mais abaixo é mais rápido.</p></div>{graf}"
             f"<div class='rolar'><table><tr><th>O que mudaste, do mais recente para trás</th><th class='n'>Tempo por volta</th><th style='padding-left:28px'>Resultado</th></tr>"
@@ -922,13 +997,13 @@ def _sessao(res, todas, demo) -> str:
     cond = f"<span>Pista a {c['track_c']:.0f} °C, {piso}</span>" if _ok(c.get("track_c")) else ""
     pags = {"agora": lambda: _pg_agora(res, ag), "folha": lambda: _pg_folha(res, ag), "afinar": lambda: _pg_afinar(res, ag), "carro": lambda: _pg_carro(res), "testes": lambda: _pg_testes(res)}
     return (f"<div class='sessao' data-chave='{_e(_chave(res))}'{'' if res is todas[0] else ' hidden'}>"
-            f"<div class='contexto'>{quem}{cond}{'<span class=demo>Exemplo, não são voltas tuas</span>' if demo else ''}</div>" +
+            f"<div class='contexto'>{quem}{_escolhe_objetivo(res)}{cond}{'<span class=demo>Exemplo, não são voltas tuas</span>' if demo else ''}</div>" +
             "".join(f"<section data-ecra='{k}'{' hidden' if k != 'agora' else ''}>{f()}</section>" for k, f in pags.items()) + "</div>")
 
 
 def documento(results: list, demo: bool = False) -> str:
     corpo = "".join(_sessao(r, results, demo) for r in results) or (
-        f"<div class='vazio'><h2>Ainda não há voltas</h2><p>Faz {ALVO_VOLTAS} voltas limpas no iRacing com a app aberta.</p></div>")
+        f"<div class='vazio'><h2>Ainda não há voltas</h2><p>Entra em pista no iRacing com a app aberta.</p></div>")
     seps = "".join(f"<button role='tab' data-ir='{k}' aria-selected='false'>{t}</button>" for k, t in ECRAS)
     return ("<!DOCTYPE html><html lang='pt-PT'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
             f"<title>Driver DNA, setup</title><style>{estilo()}</style></head><body>"
