@@ -22,6 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..referencia import sinais_setup
 from ..ui import carro as desenho
 from .diagnose import PHASES, THR, voltas_usadas
 from .setup_completo import para_que_serve, perfil
@@ -797,7 +798,7 @@ def _grafico_ref(cmp, res) -> str:
 
 
 def _referencia(res) -> str:
-    """A melhor volta do piloto face à de outro. Só diz onde ganhar tempo: o setup não sai daqui."""
+    """A melhor volta do piloto face à de outro: onde ganhar tempo e que pistas dá para o setup."""
     cmp = res.get("referencia")
     alvo = f"data-carro='{_e(res['car'])}' data-pista='{_e(res['track'])}'"
     bot = lambda t: f"<label class='bot-ref' data-so-app hidden>{t}<input type='file' accept='.csv,text/csv' data-ref {alvo}></label>"  # noqa: E731
@@ -822,8 +823,13 @@ def _referencia(res) -> str:
                      f"<td style='padding-left:28px'>{_e(' '.join(c['dicas']) or 'A diferença está repartida por toda a curva.')}</td></tr>" for c in piores)
     tab = (f"<div class='rolar'><table><tr><th>Onde perdes mais</th><th class='n'>Tempo</th><th style='padding-left:28px'>O que a referência faz de diferente</th></tr>{linhas}</table></div>"
            if linhas else "")
+    sinais = sinais_setup(cmp)
+    carro = ("<div class='sinais-ref'><h2>O que isto diz do teu setup</h2>" + (
+        "".join(f"<h3>{_e(s['titulo'])}</h3><p>{_e(s['texto'])}</p>" for s in sinais) +
+        "<p class='calmo'>É uma pista, não uma ordem: a mudança só entra no ecrã Agora quando as tuas voltas a confirmarem.</p>" if sinais else
+        "<p>Nada que se repita em várias retas ou curvas. A diferença parece vir da condução.</p>") + "</div>") if tot > 0.1 else ""
     return (f"<div class='cab'><h1>{tit}</h1><p>A tua melhor volta limpa, {_lap(cmp['eu'].tempo)}, face a {_lap(cmp['ref'].tempo)}. "
-            f"{temp}O outro piloto pode ter tido outro combustível ou setup. Serve para a condução, não muda as sugestões de setup.</p></div>{_grafico_ref(cmp, res)}{tab}{acoes}")
+            f"{temp}O outro piloto pode ter tido outro combustível ou setup.</p></div>{_grafico_ref(cmp, res)}{tab}{carro}{acoes}")
 
 
 def _pg_carro(res) -> str:

@@ -1,7 +1,8 @@
 """Volta de referência de outro piloto (CSV da Garage 61) face à melhor volta do piloto, curva a curva.
 
-A referência serve para ver onde ganhar tempo. Nunca entra nas contas do setup: essas saem só
-das voltas do próprio piloto.
+A referência mostra onde ganhar tempo e dá pistas para o setup (sinais_setup), mas sozinha nunca muda
+a folha: numa volta de outro piloto não se sabe se ia no vácuo nem com que setup. As mudanças continuam a
+precisar da confirmação das voltas do próprio piloto.
 
 O CSV traz a posição na volta (0 a 1), a velocidade e os pedais, e pode não trazer o tempo.
 Sem ele, usa-se o ritmo da telemetria do iRacing (60 amostras por segundo) quando bate certo
@@ -220,10 +221,43 @@ def comparar(eu: Volta, ref: Volta) -> dict:
             reta += delta[inicios[0]]  # a reta da meta conta toda para a última curva
         c = {"m": float(ref.d[b["lento"]]), "perde_curva": float(delta[fim] - delta[ini]), "perde_reta": float(reta),
              "saida_eu": float(eu.v[fim]) * 3.6, "saida_ref": float(ref.v[fim]) * 3.6, "eu": a, "ref": b, "ref_tem_travao": ref.brake is not None}
+        prox = max(inicios[k + 1] if k + 1 < len(pares) else n, fim + 1)
+        c["reta_m"] = (prox - fim) * PASSO
+        c["topo_eu"], c["topo_ref"] = float(eu.v[fim:prox + 1].max()) * 3.6, float(ref.v[fim:prox + 1].max()) * 3.6
         c["perde"] = c["perde_curva"] + c["perde_reta"]
         c["dicas"] = _dicas(c)
         curvas.append(c)
     return {"eu": eu, "ref": ref, "total": float(delta[-1]), "curvas": curvas}
+
+
+def sinais_setup(cmp: dict) -> list[dict]:
+    """O que a comparação sugere sobre o carro: [{'tipo', 'titulo', 'texto'}]. Só conta o que se repete em várias
+    retas ou curvas: uma só pode ser vácuo, um erro ou a linha."""
+    med = lambda xs: float(np.median(xs))  # noqa: E731
+    out = []
+    # retas em que os dois saem da curva à mesma velocidade: o que muda dali para a frente é o carro
+    retas = [(c["topo_ref"] - c["saida_ref"]) - (c["topo_eu"] - c["saida_eu"]) for c in cmp["curvas"]
+             if c["reta_m"] >= 300 and abs(c["saida_ref"] - c["saida_eu"]) <= 4]
+    reta = med(retas) if len(retas) >= 2 and (min(retas) >= 2 or max(retas) <= -2) else 0.0
+    dif = lambda a, b: [c["ref"]["vmin"] - c["eu"]["vmin"] for c in cmp["curvas"] if a <= c["ref"]["vmin"] < b]  # noqa: E731
+    lentas, rapidas = dif(0, 120), dif(170, 999)
+    rap = med(rapidas) if len(rapidas) >= 2 and (min(rapidas) > 0 or max(rapidas) < 0) else 0.0
+    len_ = med(lentas) if len(lentas) >= 2 and min(lentas) > 0 else 0.0
+    if reta >= 3 and rap >= 3:
+        out.append({"tipo": "tudo", "titulo": "É mais rápido nas retas e nas curvas rápidas",
+                    "texto": "Isso não se explica só com a asa. Pode ser vácuo, menos combustível ou alturas melhores: vê o separador Alturas."})
+    elif reta >= 3:
+        out.append({"tipo": "arrasto", "titulo": f"O teu carro ganha menos velocidade nas retas ({reta:.0f} km/h)",
+                    "texto": f"Aconteceu em {len(retas)} retas em que saíram da curva à mesma velocidade. Aponta para asa ou traseira alta a mais"
+                             + (", e ainda és mais rápido nas curvas rápidas, por isso tens apoio para dar." if rap <= -3 else ".")})
+    elif rap >= 3:
+        out.append({"tipo": "apoio", "titulo": f"Ele passa {rap:.0f} km/h mais rápido nas curvas rápidas",
+                    "texto": "Aconteceu em todas as curvas rápidas. " + ("Em troca, tu és mais rápido nas retas: ele deve levar mais asa." if reta <= -3 else
+                             "Pode ser apoio a menos no teu carro ou confiança tua: o ecrã Equilíbrio diz se o carro te está a fugir.")})
+    if len_ >= 3 and rap < 3:
+        out.append({"tipo": "mecanica", "titulo": f"Ele passa {len_:.0f} km/h mais rápido nas curvas lentas",
+                    "texto": "Nas lentas a asa conta pouco. Se o ecrã Equilíbrio disser que o carro sai de frente ou foge aí, é das barras, das molas ou do diferencial; se disser que está equilibrado, é condução."})
+    return out
 
 
 def _dicas(c: dict) -> list[str]:

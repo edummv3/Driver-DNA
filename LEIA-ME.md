@@ -80,7 +80,8 @@ Para ver um exemplo sem conduzir: **`setup-demo.bat`** (Corvette e piloto virtua
 ## 6. Comparar com outro piloto (Garage 61)
 
 Em **O carro › Outro piloto**, a app compara a tua melhor volta limpa com a de outro piloto, curva a curva.
-Serve para a condução; as sugestões de setup continuam a sair só das tuas voltas.
+Diz onde ganhar tempo e dá pistas para o setup (asa, apoio, aderência) quando a diferença se repete em várias retas
+ou curvas. A mudança só entra na folha quando as tuas voltas a confirmarem.
 
 - **Automático:** na Garage 61, em *Developer portal › My applications*, pede uma aplicação com a permissão
   `driving_data` e cola o token pessoal na app. Ao entrares em pista, a app procura uma volta até 2% mais rápida

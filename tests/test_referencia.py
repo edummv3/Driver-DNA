@@ -141,3 +141,21 @@ def test_relatorio_e_app(tmp_path):
     finally:
         s.shutdown()
         s.server_close()
+
+
+def _c(saida=0, topo=0, vmin=150, dif=0, reta=500):
+    return {"reta_m": reta, "saida_eu": 150.0, "saida_ref": 150.0 + saida, "topo_eu": 250.0, "topo_ref": 250.0 + saida + topo,
+            "eu": {"vmin": vmin - dif}, "ref": {"vmin": vmin}}
+
+
+@pytest.mark.parametrize("curvas, tipos", [
+    ([_c(topo=5), _c(topo=6)], ["arrasto"]),
+    ([_c(topo=8), _c(topo=0)], []),  # só numa reta: pode ser vácuo
+    ([_c(saida=9, topo=5), _c(saida=9, topo=5)], []),  # saiu mais depressa da curva: é condução
+    ([_c(vmin=200, dif=5), _c(vmin=210, dif=6)], ["apoio"]),
+    ([_c(vmin=200, dif=5), _c(vmin=210, dif=-1)], []),
+    ([_c(vmin=80, dif=4), _c(vmin=90, dif=5)], ["mecanica"]),
+    ([_c(topo=5, vmin=200, dif=5), _c(topo=5, vmin=210, dif=6)], ["tudo"]),
+])
+def test_pistas_para_o_setup_so_com_o_que_se_repete(curvas, tipos):
+    assert [s["tipo"] for s in R.sinais_setup({"curvas": curvas})] == tipos

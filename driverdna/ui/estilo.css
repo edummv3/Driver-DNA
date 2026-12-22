@@ -178,3 +178,4 @@ td.n,th.n{text-align:right}
 .g61{margin-top:18px}.g61 button{text-decoration:underline;text-underline-offset:3px}
 .g61 form{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}.g61 label{width:100%;font-weight:600}
 .g61 input{font:inherit;color:var(--texto);background:var(--fundo);border:1px solid var(--neutro);border-radius:6px;padding:9px 12px;width:min(100%,340px)}
+.sinais-ref{margin-top:26px;max-width:74ch}.sinais-ref h3{margin-top:12px}.sinais-ref p{margin-top:4px}
