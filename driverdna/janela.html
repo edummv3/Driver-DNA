@@ -59,7 +59,9 @@ const tempo = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(3).padStart(6, "0")
 const pede = rota => fetch(rota, {method: "POST"}).then(atualiza).catch(() => {});
 const quadro = $("#quadro"), abas = [...document.querySelectorAll(".seps button")];
 const MOTIVO = {incidente: "não conta, teve incidente", boxes: "não conta, foi às boxes", fora: "não conta, saíste da pista"};
-let E = null, exemplo = false, ecra = ECRAS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "agora", vista = "";
+const ANTIGOS = {setup: "folha", pista: "agora", conducao: "agora"};  // nomes dos ecrãs da versão anterior
+const pedido = ANTIGOS[location.hash.slice(1)] || location.hash.slice(1);
+let E = null, exemplo = false, ecra = ECRAS.includes(pedido) ? pedido : "agora", vista = "";
 for (let i = 0; i < ALVO; i++) $("#luzes").append(document.createElement("i"));
 
 // o relatório avisa quando muda de ecrã por dentro (por exemplo "Ver testes")
