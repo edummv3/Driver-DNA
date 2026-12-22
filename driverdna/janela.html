@@ -11,9 +11,6 @@ body{height:100vh;display:flex;flex-direction:column;overflow:hidden}
 .topo{flex:none}
 .vivo{margin-left:auto;display:flex;align-items:center;gap:16px;font-size:14.5px;line-height:1.3;text-align:right;min-width:0}
 .vivo b{display:block;font-weight:650;white-space:nowrap}.vivo span{color:var(--calmo);white-space:nowrap}
-.luzes{display:grid;grid-template-columns:repeat(4,13px);gap:4px}
-.luzes i{height:13px;border-radius:50%;background:#0a2028;box-shadow:inset 0 0 0 1.5px #3d7382}
-.luzes i.on{background:var(--bom);box-shadow:none}
 .vivo.erro b{color:var(--mau)}
 .faixa{flex:none;display:flex;gap:18px;align-items:center;justify-content:center;padding:9px 30px;background:var(--tras);color:var(--tinta);font-weight:600}
 .faixa button{text-decoration:underline;text-underline-offset:3px}
@@ -28,7 +25,6 @@ iframe{flex:1;border:0;width:100%;background:var(--fundo)}
 .inicio li p{padding-top:3px}
 .bot{background:var(--papel);color:var(--tinta);font-weight:650;border-radius:8px;padding:11px 20px}
 .bot:hover{background:#fff}
-@media (max-width:1000px){.luzes{display:none}}
 @media (max-width:760px){.vivo{order:-1}.inicio{grid-template-columns:1fr}.inicio .carro{display:none}}
 </style>
 </head>
@@ -38,7 +34,7 @@ iframe{flex:1;border:0;width:100%;background:var(--fundo)}
   <nav class="seps" role="tablist" aria-label="Ecrãs">
     <button role="tab" data-ir="agora">Agora</button><button role="tab" data-ir="folha">Folha de setup</button><button role="tab" data-ir="afinar">Afinar</button><button role="tab" data-ir="carro">O carro</button><button role="tab" data-ir="testes">Testes</button>
   </nav>
-  <div class="vivo" id="vivo" role="status"><div><b></b><span></span></div><div class="luzes" id="luzes" aria-hidden="true"></div></div>
+  <div class="vivo" id="vivo" role="status"><div><b></b><span></span></div></div>
 </header>
 <div class="faixa" id="faixa" hidden><span></span><button hidden>Fechar o exemplo</button></div>
 <div class="inicio" id="inicio" hidden>
@@ -47,13 +43,13 @@ iframe{flex:1;border:0;width:100%;background:var(--fundo)}
     <ol>
       <li data-p="jogo"><i>1</i><p>Abre o iRacing e entra no carro.</p></li>
       <li data-p="garagem"><i>2</i><p>Abre a garagem. A app lê o setup e diz logo o que mudar.</p></li>
-      <li data-p="voltas"><i>3</i><p>Faz 8 voltas limpas. A app grava sozinha e afina o setup para ti.</p></li>
+      <li data-p="voltas"><i>3</i><p>Conduz. A app grava sozinha, avalia cada volta e diz-te quando há alguma coisa a mudar.</p></li>
     </ol>
     <button class="bot"></button></div>
 </div>
 <iframe id="quadro" title="Setup" hidden></iframe>
 <script>
-const $ = s => document.querySelector(s), ALVO = 8, ECRAS = ["agora", "folha", "afinar", "carro", "testes"];
+const $ = s => document.querySelector(s), ECRAS = ["agora", "folha", "afinar", "carro", "testes"];
 const txt = (el, t) => { if (el.textContent !== t) el.textContent = t; };
 const tempo = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(3).padStart(6, "0")}`.replace(".", ",");
 const pede = rota => fetch(rota, {method: "POST"}).then(atualiza).catch(() => {});
@@ -62,7 +58,6 @@ const MOTIVO = {incidente: "não conta, teve incidente", boxes: "não conta, foi
 const ANTIGOS = {setup: "folha", pista: "agora", conducao: "agora"};  // nomes dos ecrãs da versão anterior
 const pedido = ANTIGOS[location.hash.slice(1)] || location.hash.slice(1);
 let E = null, exemplo = false, ecra = ECRAS.includes(pedido) ? pedido : "agora", vista = "";
-for (let i = 0; i < ALVO; i++) $("#luzes").append(document.createElement("i"));
 
 // o relatório avisa quando muda de ecrã por dentro (por exemplo "Ver testes")
 window.ecraDoRelatorio = q => { ecra = q; history.replaceState(null, "", "#" + q); abas.forEach(b => b.setAttribute("aria-selected", b.dataset.ir === q)); };
@@ -87,13 +82,12 @@ function mostra() {
 $("#faixa button").onclick = () => { exemplo = false; mostra(); };
 
 function topo() {
-  const v = $("#vivo"), u = E.ultimas[0], n = Math.min(E.seguidas, ALVO);
+  const v = $("#vivo"), u = E.ultimas[0], n = E.seguidas;
   const estado = {ligado: "A gravar", espera: "iRacing aberto", fechado: "iRacing fechado"}[E.estado];
   v.classList.toggle("erro", !!E.erro);
-  txt(v.querySelector("b"), E.erro || (E.com_setup ? (n >= ALVO ? `${E.seguidas} voltas limpas` : `${n} de ${ALVO} voltas limpas`) : estado));
+  txt(v.querySelector("b"), E.erro || (E.com_setup ? (n ? `${n} ${n === 1 ? "volta limpa" : "voltas limpas"} com este setup` : "Setup por medir") : estado));
   txt(v.querySelector("span"), E.erro ? "" : !E.com_setup ? (E.estado === "ligado" ? "Cada volta fica guardada" : "Grava sozinha em pista")
     : E.ocupado === "setup" ? "A atualizar o setup" : E.estado === "ligado" && u ? `${tempo(u.tempo)} ${u.limpa ? "limpa" : MOTIVO[u.motivo] || "não conta"}` : estado);
-  [...$("#luzes").children].forEach((l, i) => l.className = i < n ? "on" : "");
 }
 
 function inicio() {

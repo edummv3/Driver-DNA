@@ -184,3 +184,10 @@ td.n,th.n{text-align:right}
 .g61{margin-top:18px}.g61 button{text-decoration:underline;text-underline-offset:3px}
 .g61 form{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}.g61 label{width:100%;font-weight:600}
 .g61 input{font:inherit;color:var(--texto);background:var(--fundo);border:1px solid var(--neutro);border-radius:6px;padding:9px 12px;width:min(100%,340px)}
+
+/* para que é o setup: medido, por saber e só teoria, sempre separados */
+.contexto label{display:flex;align-items:center;gap:8px}
+.obj{margin-bottom:20px;padding:16px 20px;background:var(--painel);border-radius:10px}
+.obj h2{margin-bottom:8px}.obj dl{display:grid;gap:8px}.obj dl>div{display:grid;grid-template-columns:200px 1fr;gap:4px 18px}
+.obj dt{font-weight:600;font-size:15px;color:var(--calmo)}.obj dt.medido{color:var(--bom)}.obj dd{max-width:74ch;display:grid;gap:4px}.obj dl+p{margin-top:12px}
+@media (max-width:760px){.obj dl>div{grid-template-columns:1fr}}

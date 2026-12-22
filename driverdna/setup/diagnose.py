@@ -56,6 +56,34 @@ THR = dict(
 )
 
 
+PISO_GRAUS, PISO_TAXA = 0.05, 0.1  # variação mínima entre voltas: duas iguais por acaso não são certeza
+
+
+def t975(gl: int) -> float:
+    """t de Student a 97,5%: quanto se alarga a dúvida quando há poucas voltas."""
+    tab = (12.71, 4.30, 3.18, 2.78, 2.57, 2.45, 2.36, 2.31, 2.26, 2.23)
+    return math.inf if gl < 1 else tab[gl - 1] if gl <= len(tab) else 1.96 + 2.6 / gl
+
+
+def duvida(por_volta, piso: float) -> tuple[float, float]:
+    """(média, dúvida para cada lado) de um valor medido volta a volta. É isto que substitui um número fixo de voltas:
+    um efeito grande que se repete prova-se depressa; um pequeno ou irregular precisa de mais voltas."""
+    x = np.asarray([v for v in por_volta if math.isfinite(v)], float)
+    if len(x) < 2:
+        return (float(x[0]) if len(x) else math.nan), math.inf
+    return float(x.mean()), t975(len(x) - 1) * max(float(x.std(ddof=1)), piso) / math.sqrt(len(x))
+
+
+def _por_volta(passes, f) -> list[float]:
+    """Mediana (ou média, nos sim/não) de f em cada volta."""
+    voltas: dict = {}
+    for p in passes:
+        v = f(p)
+        if v is not None and math.isfinite(v):
+            voltas.setdefault(p.lap, []).append(v)
+    return [float(np.mean(v) if set(v) <= {0.0, 1.0} else np.median(v)) for v in voltas.values()]
+
+
 def _smooth(x: np.ndarray, n: int) -> np.ndarray:
     if n <= 1 or len(x) < n:
         return x
@@ -201,6 +229,9 @@ class Diagnosis:
     nomes: dict = field(default_factory=dict)  # número da curva -> nome
     fugas: list = field(default_factory=list)  # vezes em que a traseira se foi (despistes)
     anuladas: list = field(default_factory=list)  # o que correu mal nas voltas anuladas
+    por_confirmar: list = field(default_factory=list)  # sintomas vistos que ainda não se repetem o suficiente: não mudam o setup
+    por_medir: list = field(default_factory=list)  # (fase, tipo de curva) com dúvida a mais para dizer se está bem ou mal
+    repete: dict = field(default_factory=dict)  # se a tração, a travagem e os corretores se repetem de volta para volta
 
     def onde(self, cs) -> str:
         """'na 1.ª chicane e na Roggia' em texto simples, ou os números se a pista não tiver nomes."""
@@ -210,11 +241,15 @@ class Diagnosis:
 
 
 def voltas_usadas(laps) -> list:
-    """Voltas limpas que contam para o tempo e para o equilíbrio: sem as de aquecer pneus, se sobrarem 3."""
+    """Voltas limpas que contam para o tempo e para o equilíbrio: sem as de aquecer pneus, se sobrarem 2."""
     ok = sorted((l for l in laps if l.meta.get("valid", True)), key=lambda l: (l.meta.get("recorded_at", ""), l.meta.get("lap_index", 0)))
     # 'volta_stint' conta desde a saída das boxes; as voltas antigas só têm 'lap_index' (desde que o gravador abriu)
-    quentes = [l for l in ok if l.meta.get("volta_stint", l.meta.get("lap_index", AQUECE + 1)) > AQUECE]
-    return quentes if len(quentes) >= 3 else ok
+    q = quentes(ok)
+    return q if len(q) >= 2 else ok
+
+
+def quentes(laps) -> list:
+    return [l for l in laps if l.meta.get("volta_stint", l.meta.get("lap_index", AQUECE + 1)) > AQUECE]
 
 
 def centros(laps) -> list[float]:
@@ -386,11 +421,10 @@ def analyse_stint(laps, L: float = 2.7, max_rpm: float = 0.0, steer: SteerModel 
     """
     laps = [l for l in laps if l.meta.get("valid", True)]
     warnings = []
-    if len(laps) < 3:
+    if len(laps) < 2:  # com uma só não se sabe se alguma coisa se repete
         return None
-    if len(laps) < 6:
-        warnings.append(f"Só {len(laps)} voltas válidas com este setup: as conclusões são fracas. O ideal são 8 ou mais.")
     laps = voltas_usadas(laps)
+    frio = len(quentes(laps)) < 2  # só voltas de aquecimento: vê-se, mas não prova nada
     meta = laps[0].meta
     sm = steer if steer is not None else fit_steer(laps, L)
     if not sm.ok:
@@ -506,6 +540,11 @@ def analyse_stint(laps, L: float = 2.7, max_rpm: float = 0.0, steer: SteerModel 
             os_rate[(ph, cl)] = float(np.mean(ev)) if len(ev) >= 3 else math.nan
 
     symptoms = _symptoms(passes, balance, os_rate, counts)
+    por_confirmar = [s for s in symptoms if frio or not _provado(s, passes)]
+    symptoms = [s for s in symptoms if s not in por_confirmar]
+    por_medir = _por_medir(passes, counts, symptoms, frio)
+    repete = {"tracao": not frio and _repete(passes, lambda p: p.tc_share), "travagem": not frio and _repete(passes, lambda p: float(p.os_event.get("entrada", False)) if p.brake_peak and p.brake_peak > 0.2 else None),
+              "corretores": not frio and _repete([p for p in passes if math.isfinite(p.kerb)], lambda p: float(any(p.os_event.values())))}
     style = _style(passes)
     braking = _braking(passes, laps)
     traction = _traction(passes)
@@ -526,7 +565,7 @@ def analyse_stint(laps, L: float = 2.7, max_rpm: float = 0.0, steer: SteerModel 
     return Diagnosis(car=meta.get("car", "?"), track=meta.get("track", "?"), laps_used=len(laps), steer=sm,
                      passes=passes, balance=balance, os_rate=os_rate, counts=counts, symptoms=symptoms, style=style,
                      braking=braking, traction=traction, kerbs=kerbs, speed=speed, aero=aero, corners=corners,
-                     warnings=warnings,
+                     warnings=warnings, por_confirmar=por_confirmar, por_medir=por_medir, repete=repete,
                      nomes={c["n"]: nome(meta.get("track", ""), meta.get("track_length", 0), c["apex_m"]) for c in corners})
 
 
@@ -594,6 +633,31 @@ def _symptoms(passes, balance, os_rate, counts) -> list[Symptom]:
                            driver_share=share, driver_cause=why if share > 0 else "", corr=rho))
     out.sort(key=lambda s: -s.severity * s.consistency * (1 - 0.7 * s.driver_share))
     return out
+
+
+def _provado(s: Symptom, passes) -> bool:
+    """O sintoma repete-se de volta para volta e é maior do que a variação normal do piloto."""
+    ps = [p for p in passes if p.cls == s.cls]
+    sinal = 1 if s.kind == "US" else -1
+    m, d = duvida(_por_volta(ps, lambda p: sinal * p.resid[s.phase] if s.phase in p.resid else None), PISO_GRAUS)
+    if m - d > 0:
+        return True
+    return s.kind == "OS" and _repete(ps, lambda p: float(p.os_event[s.phase]) if s.phase in p.os_event else None)
+
+
+def _repete(passes, f) -> bool:
+    m, d = duvida(_por_volta(passes, f), PISO_TAXA)
+    return m - d > 0
+
+
+def _por_medir(passes, counts, provados, frio) -> list:
+    """Zonas (fase, tipo de curva) onde a dúvida ainda é maior do que um sintoma: aí não se diz nem que está bem nem que está mal."""
+    certas = {(s.phase, s.cls) for s in provados}
+    zonas = [z for z, n in counts.items() if n and z not in certas]
+    if not zonas and not certas:
+        return [("meio", c) for c in CLASSES]
+    return [(ph, cl) for ph, cl in zonas
+            if frio or duvida(_por_volta([p for p in passes if p.cls == cl], lambda p: p.resid.get(ph)), PISO_GRAUS)[1] > THR["resid"]]
 
 
 def _med(xs):

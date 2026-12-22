@@ -29,7 +29,7 @@ import statistics
 from dataclasses import replace
 from pathlib import Path
 
-from . import amortecedores
+from . import amortecedores, objetivo
 from .params import Param, parse_value
 
 # Perfil de cada pista já andada: "desvio_equilibrio_pct" decide a asa de partida; "corretores" os amortecedores.
@@ -215,9 +215,11 @@ def _medias(st) -> dict:
 
 
 def melhor_stint(stints):
-    """O stint com a melhor média das voltas limpas mais rápidas (pelo menos 3 voltas limpas)."""
+    """O stint com a melhor média das voltas limpas mais rápidas (pelo menos 3 voltas limpas).
+    Só entre os que se comparam com o mais recente: um carro mais leve ganhava sempre."""
     bons = [(s, _medias(s)) for s in stints or []]
     bons = [(s, m) for s, m in bons if m["n"] >= 3]
+    bons = [(s, m) for s, m in bons if not objetivo.diferenca(s, bons[-1][0])]
     return min(bons, key=lambda x: x[1]["media_top"]) if bons else (None, None)
 
 
@@ -414,7 +416,16 @@ def _mudou_depois(params, medido, pre) -> bool:
                for k, p in params.items() if k.startswith(pre))
 
 
-VOLTAS_TEMPERATURAS = 5  # o jogo mede as temperaturas ao entrar nas boxes: com menos voltas o pneu ainda não estabilizou
+VOLTAS_TEMPERATURAS = 5  # o jogo mede as temperaturas ao entrar nas boxes: com menos voltas seguidas o pneu ainda não estabilizou.
+# É uma defesa contra leituras de pneu frio, não um pedido ao piloto: a cambagem fica como está até haver uma leitura boa.
+
+
+def _seguidas_ate_as_boxes(laps) -> int:
+    """Voltas seguidas da última saída, que é a que aqueceu os pneus que o jogo mediu."""
+    ls = [l for l in laps if l.meta.get("motivo") != "boxes"]
+    ls.sort(key=lambda l: (l.meta.get("recorded_at", ""), l.meta.get("lap_index", 0)))
+    return ls[-1].meta.get("volta_stint", len(ls)) if ls else 0
+
 
 
 def _cambagem(params, table, out, medido=None, voltas=None):
@@ -451,8 +462,8 @@ def _cambagem(params, table, out, medido=None, voltas=None):
                 conf = "alta"
         elif poucas:
             alvo = media
-            porque = (f"As últimas temperaturas são de só {voltas} volta{'s' if voltas != 1 else ''}: o pneu ainda não estava estável. "
-                      f"Fica assim até fazeres pelo menos {VOLTAS_TEMPERATURAS} voltas seguidas e entrares nas boxes.")
+            porque = ("Na última ida às boxes os pneus ainda não tinham estabilizado, por isso as temperaturas não servem. "
+                      "Fica assim até a app ter uma leitura boa.")
             conf = "alta"
         elif medido and _mudou_depois(params, medido, "camber_"):
             alvo = media
@@ -599,18 +610,14 @@ def _caixa(params, table, last, ref, out):
                      "Sem voltas para medir as rotações: fica. A app avisa se bateres no limitador.", "baixa", "Manual p. 19", "visto"))
 
 
-def _combustivel(params, stints, out):
+def _combustivel(params, stints, out, molhado=False):
     f = params.get("fuel")
     if f is None or not f.value.is_number:
         return
-    # só voltas limpas: as de boxes têm reabastecimento (gasto negativo) ou partes paradas
-    usos = [l.meta["fuel_used"] for s in stints or [] for l in s.laps
-            if l.meta.get("valid", True) and (l.meta.get("fuel_used") or 0) > 0]
-    if usos:
-        c = statistics.median(usos)
-        porque = (f"Gastas {_n(c, 2)} L por volta: {f.value.raw} dá ~{int(f.value.num // c)} voltas. "
-                  "Para os testes fica sempre igual, para os tempos serem comparáveis. Em corrida: voltas × "
-                  f"{_n(c, 2)} + 1 volta de reserva.")
+    c, _, _ = objetivo.consumo(stints, molhado)
+    if c:
+        porque = (f"Gastas {_n(c, 2)} L por volta: {f.value.raw} dá ~{int(f.value.base()[0] // c)} voltas. "
+                  "Para os testes fica sempre igual, para os tempos serem comparáveis. O da corrida está no topo desta folha, quando a app sabe para que é o setup.")
         conf = "alta"
     else:
         porque = "Para os testes fica sempre igual, para os tempos serem comparáveis."
@@ -770,7 +777,7 @@ def _nao_sei(table, pf, exemplos, med, manual=None) -> list[str]:
         out.append("Este carro ainda não tem ficheiro do manual na app: não sei para que lado cada clique mexe nas barras, "
                    "nos amortecedores e no controlo de tração. Aí a app diz o efeito que procuras (por exemplo, mais macia) e o jogo mostra-te o lado.")
     if pf is None:
-        out.append("Ainda não sei o tipo desta pista: faz 3 voltas limpas para a app o medir.")
+        out.append("Ainda não sei o tipo desta pista: a app mede-o com as tuas voltas limpas.")
     if manual and manual["falta"]:
         out.append(f"O manual do iRacing pede apoio {manual['apoio']} nesta pista, mas não diz a asa em graus. Carrega na garagem, sem mexer em nada, "
                    f"o setup do jogo de apoio {' e o de apoio '.join(manual['falta'])} (pasta iRacing Setups) e a app passa a sabê-la.")
@@ -836,7 +843,7 @@ def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, re
             estado["asa_alvo"] = wing.value.num + manual["delta"]
     _mecanica(params, table, base_params, med, estado, folha, last)
     medido = stints[-1].params if stints else None  # o setup com que as temperaturas foram medidas
-    voltas = sum(1 for l in stints[-1].laps if l.meta.get("motivo") != "boxes") if stints else None
+    voltas = _seguidas_ate_as_boxes(stints[-1].laps) if stints else None
     _cambagem(params, table, folha, medido, voltas)
     _pressoes(params, table, ref, cond, folha, exemplos)
     _caixa(params, table, last, ref, folha)
@@ -848,11 +855,13 @@ def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, re
         traceback.print_exc()
         amort = None
     _fica(params, folha, alturas=not medida, amort=amort)
-    _combustivel(params, stints, folha)
+    _combustivel(params, stints, folha, bool(cond.get("wet")))
     alvo = ler_alvo(table, track)
     if alvo:
         aplica_alvo(folha, params, alvo)
     _com_exemplos(folha, params, exemplos)
+    raiz = Path(table.path).parent.parent.parent if getattr(table, "path", None) is not None else None
+    obj = objetivo.plano(objetivo.ler(raiz, car, track), stints, params, last, bool(cond.get("wet")))
     folha.sort(key=lambda it: ORDEM_TEMAS.index(it["tema"]) if it["tema"] in ORDEM_TEMAS else 99)
     mudancas = [it for it in folha if it["muda"]]
     tempo = tempo_esperado(ref, cond) if ref and cond else None
@@ -861,6 +870,7 @@ def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, re
             "folha": folha, "mudancas": mudancas, "afinacao": afinacao(params, folha, table, pf, amort), "amortecedores": amort,
             "alvo": {"titulo": alvo.get("titulo", ""), "nota": alvo.get("nota", "")} if alvo else None,
             "exemplos": [{"nome": e.get("nome", ""), "origem": e.get("origem", "")} for e in exemplos],
+            "objetivo": obj,
             "nao_sei": _nao_sei(table, pf, exemplos, med, manual)}
 
 
@@ -879,7 +889,7 @@ def texto(folha: dict) -> str:
         lin.append(f"  {it['nome']}: {seta}   confiança {it['confianca']}")
         lin.append(f"     {it['porque']}")
     lin.append("")
-    lin.append("DEPOIS DE 5 VOLTAS LIMPAS, se o carro:")
+    lin.append("EM PISTA, se o carro:")
     for g in folha["afinacao"]:
         lin.append(f"  - {g['se']}: " + "; ".join(f"{x['nome']} {x['de']} → {x['para']}" for x in g["faz"]))
     return "\n".join(lin)

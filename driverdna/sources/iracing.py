@@ -70,6 +70,7 @@ class IRacingSource:
         self._incidents = None
         self._meta = None
         self._info_update = -1
+        self._sessao_num = None  # treino, qualificação ou corrida: a mesma ligação passa por todas
 
     # -- ligação ---------------------------------------------------------
     def connect(self) -> bool:
@@ -100,8 +101,9 @@ class IRacingSource:
     def _refresh_meta(self):
         ir = self.ir
         upd = ir.session_info_update
-        if upd == self._info_update and self._meta:
+        if upd == self._info_update and self._meta and (self._sessao_num is None or ir["SessionNum"] == self._sessao_num):
             return
+        self._sessao_num = ir["SessionNum"]
         self._info_update = upd
         if self._vars is None:
             self._vars = set(ir.var_headers_names or [])
@@ -139,6 +141,12 @@ class IRacingSource:
             },
             "steer_max": float(ir["SteeringWheelAngleMax"] or 0.0),
         }
+        try:
+            from ..setup.objetivo import do_jogo
+
+            self._meta["sessao"] = do_jogo((ir["SessionInfo"] or {}).get("Sessions") or [], self._sessao_num, di)
+        except Exception as exc:  # sem isto o piloto escolhe na app
+            print(f"  (aviso: não consegui ler o tipo de sessão: {exc})")
         # condições iniciais pela informação da sessão (os valores ao vivo substituem-nas)
         cond = {}
         for k, key in (("air_c", "TrackAirTemp"), ("track_c", "TrackSurfaceTemp")):

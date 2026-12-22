@@ -15,12 +15,12 @@ import traceback
 from pathlib import Path
 
 from .recorder import LapAssembler
+from .setup import objetivo
 from .setup.calibrate import SetupLearner
 from .setup.table import ARRASTADOS, canon
 from .sources.iracing import IRacingSource
 from .storage import correcoes, save_lap
 
-ALVO_VOLTAS = 8
 SEM_DADOS_S = 3.0
 
 
@@ -119,6 +119,10 @@ class Ligacao(threading.Thread):
         for t in self._escritas:
             t.join(timeout)
 
+    def refaz(self):
+        """O piloto mudou alguma coisa na app: o painel refaz-se já, sem esperar pelos 20 s."""
+        self._arranque_t = float("-inf")
+
     def atualiza_arranque(self):
         """Mal se sabe o carro, a pista e o tempo: o que mudar já no setup."""
         if not self._setup_atual:
@@ -131,6 +135,11 @@ class Ligacao(threading.Thread):
             return
         if self.em_pista:
             self.em_pista(meta)
+        if meta.get("sessao"):
+            try:
+                objetivo.guarda_jogo(self.dados, car, track, meta["sessao"])
+            except OSError:
+                traceback.print_exc()
         try:
             from .setup.arranque import plano, texto_tempo
 
@@ -213,6 +222,9 @@ class Ligacao(threading.Thread):
 
     def _escreve(self, meta, samples, rows):
         try:
+            tipo = objetivo.ler(self.dados, meta.get("car", ""), meta.get("track", ""))["tipo"]
+            if tipo:  # para nunca comparar voltas de qualificação com voltas de corrida
+                meta = dict(meta, objetivo=tipo)
             save_lap(self.dados, meta, samples, rivals=rows)
             self.voltas_guardadas += 1
             self.erro = ""

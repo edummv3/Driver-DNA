@@ -25,7 +25,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from .diagnose import THR, Diagnosis, voltas_usadas
+from .diagnose import THR, Diagnosis, quentes, t975, voltas_usadas
 from .params import CORNER_PT, Param, diff, parse_value
 from .table import SetupTable, _mm, canon, clicks_for_amount, equivalencia
 
@@ -211,12 +211,12 @@ def _f(x) -> float:
 
 def _extras_need(diag: Diagnosis) -> dict:
     need = {}
-    tr = diag.traction
-    if _f(tr.get("tc_median")) > 0.35:
+    tr, repete = diag.traction, getattr(diag, "repete", None) or {}
+    if repete.get("tracao", True) and _f(tr.get("tc_median")) > 0.35:
         need["tracao"] = min(1.0, tr["tc_median"])
-    if _f(diag.braking.get("entry_os_rate")) > 0.25:
+    if repete.get("travagem", True) and _f(diag.braking.get("entry_os_rate")) > 0.25:
         need["travagem"] = diag.braking["entry_os_rate"]
-    if diag.kerbs.get("available") and _f(diag.kerbs.get("upset_rate")) > 0.3:
+    if repete.get("corretores", True) and diag.kerbs.get("available") and _f(diag.kerbs.get("upset_rate")) > 0.3:
         need["corretores"] = diag.kerbs["upset_rate"]
     return need
 
@@ -481,7 +481,7 @@ def driver_tips(diag: Diagnosis) -> list[dict]:
 def _lap_stats(laps):
     """Tempo típico (mediana) das mesmas voltas que o diagnóstico usa."""
     ts = sorted(l.lap_time for l in voltas_usadas(laps))
-    if len(ts) < 3:
+    if len(ts) < 2 or len(quentes(laps)) < 2:  # só com os pneus frios não se compara
         return None
     arr = np.array(ts)
     med = float(np.median(arr))
@@ -509,6 +509,9 @@ def _zona(da, db, ph, cl):
     return (float(np.mean(difs)), math.sqrt(var) / len(difs)) if difs else None
 
 
+SEM_PROVA_S = 0.5  # com uma dúvida maior do que isto o teste ainda não diz nada, nem que a mudança não fez efeito
+
+
 def evaluate(before: dict, after: dict) -> dict:
     """before/after: {'params', 'laps', 'diag'}. Compara dois stints seguidos no mesmo carro e pista."""
     changes = diff(before["params"], after["params"])
@@ -518,10 +521,13 @@ def evaluate(before: dict, after: dict) -> dict:
         res["why"] = "O setup não mudou."
         return res
     if a is None or b is None:
-        res["why"] = "Faltam voltas válidas (mínimo 3 em cada stint, ideal 8)."
+        res["why"] = "Ainda não há voltas limpas dos dois lados, com os pneus quentes, para comparar."
+        res["poucos"] = True
         return res
     d = b["med"] - a["med"]
-    noise = max(0.05, 2 * math.hypot(a["se"], b["se"]))
+    gl = a["n"] + b["n"] - 2
+    noise = max(0.05, (t975(gl) if gl < 14 else 2.0) * math.hypot(a["se"], b["se"]))  # com poucas voltas só uma diferença grande conta
+    res["poucos"] = noise > SEM_PROVA_S
     res["delta"] = d
     res["noise"] = noise
     # comportamento: zonas que eram sintoma
@@ -578,6 +584,8 @@ def insistencia(history: list, table: SetupTable) -> tuple[int, int]:
     """(quantos testes seguidos, sentido) a puxar para o mesmo lado sem efeito que se consiga medir."""
     n, lado = 0, 0
     for ev in reversed(history or []):
+        if ev.get("poucos") and ev["verdict"] == "inconclusivo":
+            continue  # não chegou a ser testado
         s = _sentido(ev["changes"], table)
         if not s or (lado and s != lado) or ev["verdict"] != "inconclusivo":
             break
@@ -608,6 +616,8 @@ def advise(diag: Diagnosis, params: dict[str, Param], table: SetupTable, history
             head, _, tail = pid.rpartition("_")
             tested.add(head if head and tail in ("lf", "rf", "lr", "rr", "f", "r") else pid)
     sugg = _amort_medidos(sem_choque(rank_remedies(diag, params, table, tested), arranque or []), amort)
+    if not diag.symptoms and not diag.fugas and not _extras_need(diag):
+        sugg = []  # sem nada provado nas voltas não se mexe
     if diag.fugas:  # nada que solte a traseira, em fase nenhuma, enquanto ela foge
         sugg = [s for s in sugg if min(s.remedy.eff.values()) >= 0]
         if float(np.median([f["kmh"] for f in diag.fugas])) > 130:  # a esta velocidade é sobretudo falta de apoio atrás

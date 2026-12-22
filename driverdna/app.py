@@ -25,6 +25,7 @@ from pathlib import Path
 from . import referencia
 from .garage61 import Erro61, Garage61
 from .live import Ligacao, resumo
+from .setup import objetivo
 from .setup.report import documento, estilo
 from .ui.carro import desenha
 
@@ -62,7 +63,7 @@ class App:
 
     def _dados_de(self) -> float:
         """Hora dos dados mais recentes: voltas, setup lido na garagem, ou uma versão nova da app."""
-        ficheiros = [*(self.dados / "setup").glob("*/ultimo_setup.json"), AQUI / "setup" / "report.py", AQUI / "ui" / "estilo.css"]
+        ficheiros = [*(self.dados / "setup").glob("*/ultimo_setup.json"), objetivo.ficheiro(self.dados), AQUI / "setup" / "report.py", AQUI / "ui" / "estilo.css"]
         return max([self._ultima, referencia.marca(self.dados), *(f.stat().st_mtime for f in ficheiros if f.exists())])
 
     def _atualiza_sozinho(self):
@@ -115,6 +116,9 @@ class App:
                 self.g61.testar()
             elif rota == "garage61/desligar":
                 self.g61.desligar()
+            elif rota == "objetivo":
+                objetivo.escolher(self.dados, p["carro"], p["pista"], p["tipo"])
+                self.lig.refaz()
             elif rota == "referencia/tirar":
                 referencia.tirar(self.dados, p["carro"], p["pista"])
             else:
@@ -192,7 +196,7 @@ def servidor(app: App) -> tuple[ThreadingHTTPServer, str]:
             rota = self._rota()
             if rota is None:
                 return
-            if rota in ("referencia", "referencia/tirar", "garage61/ligar", "garage61/testar", "garage61/desligar"):
+            if rota in ("objetivo", "referencia", "referencia/tirar", "garage61/ligar", "garage61/testar", "garage61/desligar"):
                 n = int(self.headers.get("Content-Length") or 0)
                 if n > referencia.MAX_BYTES:
                     self.close_connection = True

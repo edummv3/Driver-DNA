@@ -9,6 +9,7 @@ from pathlib import Path
 from .advisor import advise, evaluate
 from .arranque import plano
 from .diagnose import analyse_stint, anuladas, centros, despistes, fit_steer, junta_anuladas, junta_despistes
+from .objetivo import diferenca, evolucao
 from .params import from_raw_dict
 from .table import SetupTable
 
@@ -21,6 +22,7 @@ class Stint:
     params: dict
     laps: list
     diag: object = None
+    evolucao: dict | None = None  # o que muda ao longo do stint (objetivo.evolucao)
 
     @property
     def cond(self) -> dict:
@@ -70,12 +72,19 @@ def analisa(stints: list, table, root: Path | None = None) -> None:
     L = table.spec.get("wheelbase_m", 2.7)
     max_rpm = table.spec.get("redline_rpm") or (stints[-1].laps[0].meta.get("max_rpm", 0) if stints else 0)
     validas = [l for st in stints for l in st.laps if l.meta.get("valid", True)]
-    steer = fit_steer(validas, L, table.spec.get("steer_ratio")) if len(validas) >= 3 else None
-    curvas = centros(validas) if len(validas) >= 3 else None
+    steer = fit_steer(validas, L, table.spec.get("steer_ratio")) if len(validas) >= 2 else None
+    curvas = centros(validas) if len(validas) >= 2 else None
     for st in stints:
         table.registar(st.params)  # entre stints podem ter sido vários cliques: nunca conta como um
         st.diag = analyse_stint(st.laps, L=L, max_rpm=max_rpm, steer=steer, centres=curvas)
     ultimo = next((s for s in reversed(stints) if s.diag is not None), None)
+    if ultimo:
+        try:
+            ultimo.evolucao = evolucao(ultimo, lambda ls: analyse_stint(ls, L=L, max_rpm=max_rpm, steer=steer, centres=curvas))
+        except Exception:  # é um extra: nunca impede o resto
+            import traceback
+
+            traceback.print_exc()
     if root is not None and ultimo:
         from ..referencia import analisar, aplica
 
@@ -130,6 +139,7 @@ def run(laps, root: Path, pastas=None) -> list[dict]:
                           {"params": b.params, "laps": b.laps, "diag": b.diag})
             ev["from"], ev["to"] = a.start, b.start
             _conditions_check(ev, a.cond, b.cond)
+            _carga_check(ev, diferenca(a, b))
             history.append(ev)
         last = next((s for s in reversed(stints) if s.diag is not None), None)
         fugas = despistes(stints[-1].laps)
@@ -233,6 +243,13 @@ def _conditions_check(ev: dict, ca: dict, cb: dict):
         if ev["verdict"] in ("melhorou", "piorou"):
             ev["verdict"] = f"{ev['verdict']} (condições diferentes)"
         ev.pop("revert", None)  # com condições diferentes não se manda reverter: repete-se o teste
+
+
+def _carga_check(ev: dict, porque: str):
+    """Com outro combustível, ou qualificação contra corrida, a diferença de tempo não é do setup."""
+    if porque and ev.get("delta") is not None:
+        ev.update(verdict="inconclusivo (não comparável)", why=porque, incomparavel=porque)
+        ev.pop("revert", None)
 
 
 def _fora(v: float, quer: list, outro: list) -> bool:
