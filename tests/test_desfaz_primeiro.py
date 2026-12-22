@@ -6,6 +6,8 @@ vem do teste 3 -> 4. A cambagem menos negativa tira frente (sabe-se pela peça).
 
 from types import SimpleNamespace
 
+import numpy as np
+
 from driverdna.setup import report
 from driverdna.setup.params import read_setup
 from driverdna.setup.setup_completo import gerar
@@ -22,9 +24,15 @@ def _setup(arb_r="3", camber="-4.0 deg", preload="110 Nm"):
                                    "LeftFront": {"Camber": camber}, "RightFront": {"Camber": camber}}})
 
 
-def _stint(params, tempos, us):
+def _diag(us, ruido, semente):
+    rng, cls = np.random.default_rng(semente), ("lenta", "media", "rapida")
+    passes = [SimpleNamespace(corner=i + 1, resid={f: us + ruido * rng.normal() for f in ("entrada", "meio", "saida")}) for i in range(3) for _ in range(5)]
+    return SimpleNamespace(balance={z: us for z in ZONAS}, symptoms=[], passes=passes, corners=[{"n": i + 1, "cls": c, "apex_m": 500.0 * i} for i, c in enumerate(cls)])
+
+
+def _stint(params, tempos, us, ruido=0.0, semente=0):
     laps = [SimpleNamespace(lap_time=t, meta={"valid": True, "motivo": ""}) for t in tempos]
-    return SimpleNamespace(params=params, laps=laps, cond=COND, diag=SimpleNamespace(balance={z: us for z in ZONAS}, symptoms=[]), sente="")
+    return SimpleNamespace(params=params, laps=laps, cond=COND, diag=_diag(us, ruido, semente), sente="")
 
 
 def _res(tmp_path, stints, sente):

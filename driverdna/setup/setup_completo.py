@@ -29,7 +29,7 @@ import statistics
 from dataclasses import replace
 from pathlib import Path
 
-from . import amortecedores, objetivo
+from . import amortecedores, conforto, objetivo
 from .params import Param, parse_value
 
 # Perfil de cada pista já andada: "desvio_equilibrio_pct" decide a asa de partida; "corretores" os amortecedores.
@@ -952,9 +952,10 @@ def gerar(car: str, track: str, cond: dict, params: dict, table, stints=None, re
         from .biblioteca import carrega
 
         exemplos = carrega(Path(table.path).parent.parent.parent, table.spec["id"], track)
-    # um setup rápido que deu trabalho ao piloto não é o melhor para voltar, a não ser que seja o que está a usar
+    # um setup rápido que deu trabalho ao piloto não é o melhor para voltar, a não ser que ainda seja o que está no carro
+    no_carro = conforto.impressao(params)
     base, med = melhor_stint([s for s in (stints or []) if (s.cond or {}).get("wet", False) == bool(cond.get("wet"))
-                              and (s is stints[-1] or getattr(s, "sente", "") in ("", "bem"))])
+                              and (getattr(s, "sente", "") in ("", "bem") or (s is stints[-1] and conforto.impressao(s.params) == no_carro))])
     base_params = base.params if base else None
     last = next((s for s in reversed(stints or []) if getattr(s, "diag", None) is not None), None)
     estado: dict = {}

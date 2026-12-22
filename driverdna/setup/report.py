@@ -341,7 +341,7 @@ def _agora(res) -> dict:
                      for i, it in enumerate(volta)]
             fica = [it for it in testes if it["pids"] not in [v["pids"] for v in volta]]
             frase = ("Só esta. " if len(itens) == 1 else "Só estas. ") + (
-                f"Fica {_lista(it['nome'].lower() + ' em ' + it['atual'] for it in fica)}, que não explica o que sentes." if fica else "O resto do setup fica como está.")
+                f"Fica {_lista(it['nome'].lower() + ' em ' + it['atual'] for it in fica)}: primeiro vê-se se era só isto." if fica else "O resto do setup fica como está.")
             return {"titulo": _titulo(itens), "frase": frase, "itens": itens, "folha": True}
     if testes and not mud and not pedido:  # o que lhe dá trabalho não espera pelo veredicto do tempo
         # já aplicaste uma mudança: a app não pede mais nada até haver voltas com ela
@@ -463,6 +463,8 @@ def _resultado(ev) -> tuple[str, str]:
     v, (antes, depois) = ev["verdict"], ev.get("sente") or ("", "")
     if depois == "bem" and v == "piorou":
         return "", "Mais lento, mas confortável"
+    if v == "piorou" and antes in ("traseira", "frente"):
+        return "", "Mais lento, mas o anterior dava trabalho"
     if depois == "bem" and antes in ("traseira", "frente"):
         return "bom", "Mais rápido e confortável" if v == "melhorou" else "Mais confortável"
     if depois in ("traseira", "frente") and v == "melhorou":
