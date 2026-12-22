@@ -22,6 +22,7 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from . import referencia
 from .live import Ligacao, resumo
 from .setup.report import documento, estilo
 from .ui.carro import desenha
@@ -59,7 +60,7 @@ class App:
     def _dados_de(self) -> float:
         """Hora dos dados mais recentes: voltas, setup lido na garagem, ou uma versão nova da app."""
         ficheiros = [*(self.dados / "setup").glob("*/ultimo_setup.json"), AQUI / "setup" / "report.py", AQUI / "ui" / "estilo.css"]
-        return max([self._ultima, *(f.stat().st_mtime for f in ficheiros if f.exists())])
+        return max([self._ultima, referencia.marca(self.dados), *(f.stat().st_mtime for f in ficheiros if f.exists())])
 
     def _atualiza_sozinho(self):
         """Com a janela aberta, o relatório acompanha as voltas e a garagem sem ninguém pedir."""
@@ -100,6 +101,21 @@ class App:
         else:
             return False
         return True
+
+    def referencia(self, rota: str, corpo: bytes) -> dict:
+        """Guarda ou tira a volta de outro piloto; o relatório refaz-se sozinho a seguir."""
+        try:
+            p = json.loads(corpo)
+            if rota == "referencia/tirar":
+                referencia.tirar(self.dados, p["carro"], p["pista"])
+            else:
+                referencia.guardar(self.dados, p["carro"], p["pista"], p.get("nome", ""), p["csv"])
+            return {}
+        except referencia.ErroReferencia as exc:
+            return {"erro": str(exc)}
+        except (ValueError, KeyError, TypeError, AttributeError, OSError):
+            traceback.print_exc()
+            return {"erro": "Não consegui guardar este ficheiro."}
 
     def _gera(self, tipo: str):
         inicio, ok = time.time(), False
@@ -165,7 +181,14 @@ def servidor(app: App) -> tuple[ThreadingHTTPServer, str]:
             rota = self._rota()
             if rota is None:
                 return
-            if app.pedir(rota):
+            if rota in ("referencia", "referencia/tirar"):
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > referencia.MAX_BYTES:
+                    self.close_connection = True
+                    self.send_error(413)
+                    return
+                self._envia(json.dumps(app.referencia(rota, self.rfile.read(n)), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+            elif app.pedir(rota):
                 self._envia(b"{}", "application/json")
             else:
                 self.send_error(404)

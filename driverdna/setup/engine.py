@@ -158,10 +158,19 @@ def run(laps, root: Path, pastas=None) -> list[dict]:
             import traceback
 
             traceback.print_exc()
+        ref = None
+        try:
+            from ..referencia import analisar
+
+            ref = analisar(root, car, track, [l for st in stints for l in st.laps])
+        except Exception:  # a comparação com outro piloto é um extra
+            import traceback
+
+            traceback.print_exc()
         results.append({"car": car, "track": track, "spec": table.spec, "table": table, "stints": stints,
                         "last": last, "advice": adv, "history": history, "params": latest_setup,
                         "straight": straight, "arranque": arranque, "completo": completo,
-                        "alturas": als, "aero_conjunto": aero})
+                        "alturas": als, "aero_conjunto": aero, "referencia": ref})
     return results
 
 
