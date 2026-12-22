@@ -150,3 +150,16 @@ def test_token_errado_ou_sem_permissao_nao_fica_guardado(g61):
     with pytest.raises(G.Erro61, match="driving_data"):
         g.ligar(TOKEN)
     assert not g.ligado
+
+
+def test_sem_internet_explica_e_o_token_nunca_aparece_nos_registos(g61, capsys):
+    g, est, meta, _ = g61
+    g.ligar(TOKEN)
+    g.api = "http://127.0.0.1:9"  # ninguém responde: como sem internet
+    g._eu, g._listas = None, {}
+    assert not g.procura(meta) and "internet" in g.nota
+    assert not g.procura(meta)  # e não volta a tentar logo a seguir
+    with pytest.raises(G.Erro61, match="internet"):
+        g.ligar(TOKEN + "x")
+    sai = capsys.readouterr()
+    assert TOKEN not in sai.out + sai.err + g.nota
